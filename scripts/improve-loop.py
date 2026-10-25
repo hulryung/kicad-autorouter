@@ -256,6 +256,26 @@ def unconnected(m):
     return sum(r.get("unconnected_after") or 0 for r in runs) / len(runs)
 
 
+def hard_regressions(candidate, current):
+    """Keep mean connectivity, but guard DRC at every configured work rate.
+
+    Runs stay in the same work-rate order throughout a loop. A gain at one
+    budget must not hide physical or rule errors at another.
+    """
+    after = [candidate] + candidate.get("_runs", [])
+    before = [current] + current.get("_runs", [])
+    if len(after) != len(before):
+        return ["benchmark run count changed"]
+    reasons = []
+    if unconnected(candidate) > unconnected(current):
+        reasons.append("more mean open connections")
+    for i, (new, old) in enumerate(zip(after, before), 1):
+        for key, tolerance in (("drc_errors", 0), ("rule_errors", 2)):
+            if new.get(key, 0) > old.get(key, 0) + tolerance:
+                reasons.append(f"run {i}: {key} {old.get(key, 0)} -> {new.get(key, 0)}")
+    return reasons
+
+
 def penalty(m, base_seconds):
     """Lower is better (the mean over the benchmark's runs at several work rates)."""
     runs = [m] + m.get("_runs", [])
@@ -297,7 +317,10 @@ def figures(m):
                                "acute_corners",
                                "doubled_back", "length_mm", "vias", "route_seconds", "escape_side_agreement")}
     if m.get("_runs"):
-        f["unconnected_per_rate"] = [r.get("unconnected_after") for r in [m] + m["_runs"]]
+        for key, label in (("unconnected_after", "unconnected_per_rate"),
+                           ("drc_errors", "drc_errors_per_rate"),
+                           ("rule_errors", "rule_errors_per_rate")):
+            f[label] = [r.get(key) for r in [m] + m["_runs"]]
     it = m.get("intent") or {}
     if it:
         f["impedance_ok_pct"] = it.get("impedance_width_ok_pct")
@@ -520,9 +543,8 @@ def main():
             continue
         p = penalty(m, base_seconds)
         rd["metrics"], rd["penalty"] = figures(m), p
-        worse_hard = (unconnected(m) > unconnected(current)
-                      or m.get("rule_errors", 0) > current.get("rule_errors", 0) + 2
-                      or m.get("drc_errors", 0) > current.get("drc_errors", 0))
+        worse_hard = hard_regressions(m, current)
+        rd["hard_regressions"] = worse_hard
         if p < best - 0.5 and not worse_hard:
             git("add", "-A", cwd=args.worktree)
             git("commit", "-q", "-m", f"improve loop round {k}: " + (change.splitlines()[0][:70] if change else "router change"),
@@ -534,7 +556,7 @@ def main():
             log(f"  {rd['verdict']}")
         else:
             rd["kept"] = "no"
-            rd["verdict"] = f"discarded: penalty {best} -> {p}" + (" (more open connections or DRC errors)" if worse_hard else "")
+            rd["verdict"] = f"discarded: penalty {best} -> {p}" + (" (" + "; ".join(worse_hard) + ")" if worse_hard else "")
             history.append({"round": k, "change": change[:600], "kept": False, "penalty": [best, p], "figures": figures(m)})
             log(f"  {rd['verdict']}")
             reset(args.worktree)
