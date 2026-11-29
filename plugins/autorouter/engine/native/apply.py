@@ -976,7 +976,8 @@ def _pad_groups(board, conn, code):
     return groups
 
 
-def repair_islands(board, items=None, reach: int = 1_500_000, step: int = 50_000, cancelled=None) -> int:
+def repair_islands(board, items=None, reach: int = 1_500_000, step: int = 50_000, cancelled=None,
+                   small_pad_nm: int = 0) -> int:
     """After every other clean-up: a piece of a pour that its pads alone hold
     (a signal routed round two GND pads of a resistor and a capacitor cuts
     them off the surface pour) gets a short stub from one of its pads to a
@@ -986,7 +987,9 @@ def repair_islands(board, items=None, reach: int = 1_500_000, step: int = 50_000
     uses. The pours are refilled first; a via that does not join the island
     to the net after the refill comes off again. Only pads that sit in a
     piece of their net's fill are islands: pads no pour reaches are the
-    router's to join, not this pass's. Returns how many islands were joined."""
+    router's to join, not this pass's. small_pad_nm > 0: no via ring over
+    an SMD pad smaller than that on its short side (no via in small pads).
+    Returns how many islands were joined."""
     zones = [z for z in board.Zones() if not z.GetIsRuleArea() and z.GetNetCode() > 0]
     if not zones:
         return 0
@@ -1088,7 +1091,8 @@ def repair_islands(board, items=None, reach: int = 1_500_000, step: int = 50_000
             if cancelled and cancelled():
                 break
             if _join_island(board, group, code, targets, via_d, drill, width, reach, step, gap, hole_clear,
-                            hole_hole, edge_clear, copper, keepouts, edges, graphics, added_items, repairs, groups[m][0]):
+                            hole_hole, edge_clear, copper, keepouts, edges, graphics, added_items, repairs, groups[m][0],
+                            small_pad_nm):
                 joined += 1
     if not added_items:
         return 0
@@ -1120,7 +1124,8 @@ def repair_islands(board, items=None, reach: int = 1_500_000, step: int = 50_000
 
 
 def _join_island(board, group, code, targets, via_d, drill, width, reach, step, gap, hole_clear, hole_hole,
-                 edge_clear, copper, keepouts, edges, graphics, added_items, repairs, main_pad) -> bool:
+                 edge_clear, copper, keepouts, edges, graphics, added_items, repairs, main_pad,
+                 small_pad_nm: int = 0) -> bool:
     """One stub and via for an island's pads; True when placed."""
     margin = 5_000
     box = None
@@ -1242,17 +1247,28 @@ def _join_island(board, group, code, targets, via_d, drill, width, reach, step, 
     spots.sort(key=lambda s: s[0])
     from .grid import jog
 
-    def on_pad(x, y) -> bool:
-        # the via's ring over pad copper: solder wicks down an open via
+    def small(p) -> bool:
+        if not small_pad_nm or p.GetAttribute() != pcbnew.PAD_ATTRIB_SMD:
+            return False
+        size = p.GetSize()
+        return min(size.x, size.y) < small_pad_nm
+
+    def on_pad(x, y) -> int:
+        # the via's ring over pad copper: solder wicks down an open via.
+        # 0: clear of every pad; 1: on a pad (a last choice); 2: on a small
+        # SMD pad where those take no via (never)
         r = via_d // 2
+        hit = 0
         for p in near_pads:
             bb = p.GetBoundingBox()
-            if bb.GetLeft() - r < x < bb.GetRight() + r and bb.GetTop() - r < y < bb.GetBottom() + r:
+            if bb.GetLeft() - r <= x <= bb.GetRight() + r and bb.GetTop() - r <= y <= bb.GetBottom() + r:
+                if small(p) and p.HitTest(pcbnew.VECTOR2I(x, y), r):
+                    return 2                      # the ring touches it at all (as the job's via audit counts)
                 if any(p.HitTest(pcbnew.VECTOR2I(x + dx, y + dy)) for dx, dy in
                        ((0, 0), (r, 0), (-r, 0), (0, r), (0, -r), (r * 7 // 10, r * 7 // 10), (-r * 7 // 10, r * 7 // 10),
                         (r * 7 // 10, -r * 7 // 10), (-r * 7 // 10, -r * 7 // 10))):
-                    return True
-        return False
+                    hit = 1
+        return hit
 
     # spots clear of every pad first; one with its ring on a pad of the
     # island only when nothing else fits
@@ -1299,7 +1315,10 @@ def _join_island(board, group, code, targets, via_d, drill, width, reach, step, 
         _, p, layer, x, y = spot
         if not lands(x, y, layer) or keepout(x, y) or in_pad(x, y):
             continue
-        if on_pad(x, y):
+        where = on_pad(x, y)
+        if where == 2:
+            continue
+        if where:
             put_off.append(spot)
         elif place(spot):
             return True

@@ -1713,6 +1713,7 @@ def extract(board, options: NativeOptions, status=None, *, bounds_nm=None) -> Ro
     # Existing tracks and vias.
     say("Rasterizing existing tracks...")
     existing_vias: Dict[int, List[Tuple[int, int]]] = {}     # net code -> via centres, for idempotent pours
+    net_segs: Dict[int, List[Tuple[int, int, int, int]]] = {}  # net code -> track end points (pad-to-via ties)
     fixed_vias: Dict[int, List] = {}
     movable: Dict[int, List] = {}      # shove mode: net code -> unlocked tracks and vias the router may move
     fixed_tracks: Dict[int, List] = {} # ...and the locked ones of those nets (they still join pads)
@@ -1724,6 +1725,9 @@ def extract(board, options: NativeOptions, status=None, *, bounds_nm=None) -> Ro
         if cls == "PCB_VIA":
             pos = item.GetPosition()
             existing_vias.setdefault(code, []).append((pos.x, pos.y))
+        elif cls in ("PCB_TRACK", "PCB_ARC"):
+            st, en = item.GetStart(), item.GetEnd()
+            net_segs.setdefault(code, []).append((st.x, st.y, en.x, en.y))
         # shove mode: an unlocked track of a routable net enters the model as a
         # movable path (claimed by the router, rip-up-able), but stays in the
         # exact-shape copper index so pad escapes are planned around it
@@ -2633,6 +2637,38 @@ def extract(board, options: NativeOptions, status=None, *, bounds_nm=None) -> Ro
             return 0
         return 2 if _stranded(pad, items) else 1
 
+    seg_index: Dict[int, Dict[Tuple[int, int], List[int]]] = {}
+
+    def _track_via(pad, code: int) -> bool:
+        """Does a track run from the pad to a via of its net (tracks only,
+        no pour on the way)? A pour join the signals may cut does not count."""
+        segs, vias = net_segs.get(code), existing_vias.get(code)
+        if not segs or not vias:
+            return False
+        if code not in seg_index:
+            idx: Dict[Tuple[int, int], List[int]] = {}
+            for i, (sx, sy, ex, ey) in enumerate(segs):
+                idx.setdefault((sx, sy), []).append(i)
+                idx.setdefault((ex, ey), []).append(i)
+            seg_index[code] = idx
+        idx, vset = seg_index[code], set(vias)
+        bb = pad.GetBoundingBox()
+        x0, y0, x1, y1 = bb.GetLeft(), bb.GetTop(), bb.GetRight(), bb.GetBottom()
+        todo = [i for i, (sx, sy, ex, ey) in enumerate(segs)
+                if any(x0 <= x <= x1 and y0 <= y <= y1 and pad.HitTest(pcbnew.VECTOR2I(x, y))
+                       for x, y in ((sx, sy), (ex, ey)))]
+        seen = set(todo)
+        while todo:
+            sx, sy, ex, ey = segs[todo.pop()]
+            for pt in ((sx, sy), (ex, ey)):
+                if pt in vset:
+                    return True
+                for j in idx.get(pt, ()):
+                    if j not in seen:
+                        seen.add(j)
+                        todo.append(j)
+        return False
+
     scope_refs_set: Set[str] = set(options.scope_refs)
     scope_net_set: Set[str] = set(options.scope_nets)
     if options.scope == SCOPE_SHEETS:
@@ -2960,8 +2996,16 @@ def extract(board, options: NativeOptions, status=None, *, bounds_nm=None) -> Ro
             # via of the net nearby. That one may sit beside the pad on
             # nothing of it (another pad's via 1.7 mm off a QFN's GND pin):
             # the pin then got no via at all
-            tie = _via_tie(pad) if (refilled or not options.shove) else \
-                int(_via_near(code, pos.x, pos.y, 1_500_000 + nets[code].rules.via_diameter))
+            if not options.fanout_only_unconnected:
+                # every pad its own via (the plane pads before the signals):
+                # one the board's connectivity finds through an outer pour,
+                # which the signals will cut up, does not count; one by the pad,
+                # or one a track runs to from the pad, does
+                tie = int(_via_near(code, pos.x, pos.y, 1_000_000 + nets[code].rules.via_diameter)
+                          or _track_via(pad, code))
+            else:
+                tie = _via_tie(pad) if (refilled or not options.shove) else \
+                    int(_via_near(code, pos.x, pos.y, 1_500_000 + nets[code].rules.via_diameter))
             if tie == 1:
                 bb = pad.GetBoundingBox()
                 if pad.GetAttribute() == pcbnew.PAD_ATTRIB_SMD and min(bb.GetWidth(), bb.GetHeight()) >= EP_ARRAY_MIN_NM:

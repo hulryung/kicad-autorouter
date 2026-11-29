@@ -386,6 +386,12 @@ def _run_job(board, options: NativeOptions, status, progress, on_path, on_remove
         early = copy.deepcopy(options)
         early.pours_only = True
         early.stitch_vias = False
+        if options.fanout_first_every_pad:
+            # every plane pad its own via, as a designer drops them: an
+            # outer-layer pour that joins a pad now (the board unrouted) is
+            # cut up by the signals that follow, and by then the room by the
+            # pad is gone (PIO: 20 GND/+3V3 pads stranded that way)
+            early.fanout_only_unconnected = False
         early.time_limit_s = 0
         try:
             problem0, result0 = one_pass(early)
@@ -1000,7 +1006,9 @@ def finish_copper(board, live: list, options: NativeOptions, cancelled=None) -> 
         # the job's hard stop bounds the island repair too (after a scoped
         # pass it was the slow step: 20 minutes of a "4-minute" job)
         stop = lambda: bool(cancelled and cancelled()) or watchdog.overdue()
-        stats["islands_joined"] = native_apply.repair_islands(board, live, cancelled=stop)
+        small_nm = 0 if (options.via_in_small_pads or options.via_in_pad_last_resort) \
+            else int(options.via_in_pad_min_mm * 1_000_000)
+        stats["islands_joined"] = native_apply.repair_islands(board, live, cancelled=stop, small_pad_nm=small_nm)
     except Exception as e:
         stats["island_error"] = repr(e)
     return stats

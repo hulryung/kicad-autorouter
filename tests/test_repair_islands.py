@@ -30,7 +30,7 @@ def pt(x, y):
     return pcbnew.VECTOR2I(mm(x), mm(y))
 
 
-def make_board(ring=True, extra=(), surface=True, thermal_pth=False, graphic=False, keepout=False):
+def make_board(ring=True, extra=(), surface=True, thermal_pth=False, graphic=False, keepout=False, boxes=()):
     board = pcbnew.BOARD()
     gnd = pcbnew.NETINFO_ITEM(board, "GND")
     board.Add(gnd)
@@ -112,6 +112,19 @@ def make_board(ring=True, extra=(), surface=True, thermal_pth=False, graphic=Fal
         g.SetLayer(pcbnew.B_Cu)
         g.SetWidth(mm(0.3))
         board.Add(g)
+    for x1, y1, x2, y2 in boxes:
+        # via keepouts that leave room only right over a pad
+        k = pcbnew.ZONE(board)
+        k.SetIsRuleArea(True)
+        k.SetDoNotAllowVias(True)
+        k.SetDoNotAllowTracks(False)
+        k.SetDoNotAllowZoneFills(False)
+        k.SetLayerSet(pcbnew.LSET.AllCuMask())
+        o = k.Outline()
+        o.NewOutline()
+        for x, y in ((x1, y1), (x2, y1), (x2, y2), (x1, y2)):
+            o.Append(mm(x), mm(y))
+        board.Add(k)
     if keepout:
         k = pcbnew.ZONE(board)
         k.SetIsRuleArea(True)
@@ -202,6 +215,19 @@ def main():
     v = [i for i in live if i.GetClass() == "PCB_VIA"][0]
     r, c = v.GetWidth(pcbnew.F_Cu) / 2 / MM, v.GetPosition()
     check("via pad outside the keepout", c.y / MM - r >= 10.6 - 0.001, f"{c.x / MM},{c.y / MM} r {r}")
+
+    # only a spot over a pad left: taken as a last choice, but never on a
+    # small SMD pad when those take no via (the PIO board's 0603 caps)
+    over_pad = ((7.2, 8.2, 8.2, 11.8), (9.8, 8.2, 12.8, 11.8), (8.2, 8.2, 9.8, 9.2), (8.2, 10.8, 9.8, 11.8))
+    board, gnd, sig = make_board(boxes=over_pad)
+    live = []
+    check("only a spot on the pad: used as a last choice", apply.repair_islands(board, live) == 1)
+    v = [i for i in live if i.GetClass() == "PCB_VIA"][0]
+    check("...and it is on the pad", any(p.HitTest(v.GetPosition(), v.GetWidth(pcbnew.F_Cu) // 2) for p in board.GetPads()))
+    board, gnd, sig = make_board(boxes=over_pad)
+    live = []
+    check("no via in a small pad: the island stays open", apply.repair_islands(board, live, small_pad_nm=mm(1.5)) == 0
+          and not [i for i in live if i.GetClass() == "PCB_VIA"] and unconnected(board) > 0)
     print("test_repair_islands: all passed")
 
 
