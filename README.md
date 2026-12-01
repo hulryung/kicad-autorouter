@@ -7,12 +7,12 @@ with a built-in router, signal-integrity settings and an optional AI assistant.
 The built-in router runs locally using KiCad's board model; no external routing
 service or AI account is required.
 
-**Current release:** [0.5.13 — stable](https://github.com/hulryung/kicad-autorouter/releases/tag/v0.5.13)
+**Current release:** [0.5.14 — stable](https://github.com/hulryung/kicad-autorouter/releases/tag/v0.5.14)
 
 **KiCad:** 9 and 10 · **License:** [MIT](LICENSE)
 
 The documentation below describes the current `main` branch. Changes after
-0.5.13 require a source installation until the next release.
+0.5.14 require a source installation until the next release.
 
 ## What is implemented
 
@@ -29,12 +29,22 @@ The documentation below describes the current `main` branch. Changes after
 | Board setup | A check of Board Setup and the project's net classes before routing (outline, minimums, fabrication rules, net class patterns that match no net, pairs and power nets left in Default, pre-defined sizes, unfilled zones) with fixes to tick and apply. |
 | Workflow | Live routing display, cancellation, undo through KiCad, persistent options, a pre-flight check before each run, per-board design intent and job logs. |
 
-### On main since 0.5.13
+### New in 0.5.14
 
+- Every plane-net pad gets its own fanout via before the signals are routed,
+  as a designer drops them; a pad an outer pour joins at that point no longer
+  counts as tied, since the signals cut that pour up (a 200 x 100 mm board:
+  118 -> 90 unconnected). A pad with a via beside it, or a track to one, is
+  left alone.
+- The finer second pass keeps the first pass's grid when its own would be
+  too big to read in its time (`grid_cells_cap`); it had spent its budget on
+  set-up and tried no connection (same board: 79 -> 67 unconnected on
+  average, DRC errors 5 -> 2).
+- Length-tuning meanders keep the board's `.kicad_dru` clearances.
+- Island repair puts no via in a small pad when via-in-pad is off.
 - **Improvement replay:** after **Score and improve**, open **Compare / replay**
   to compare the original with retained checkpoints and play the sequence.
   Export PNG frames and an optional MP4 with [the replay exporter](docs/improvement-replay.md).
-
 - Protected scoped rerouting, faster bounded rasterization and reusable raster
   geometry, power-first ordering and wider legal plane fanouts.
 - Headless [Kelvin joins](docs/kelvin-routing.md), channel templates and
@@ -45,6 +55,8 @@ The documentation below describes the current `main` branch. Changes after
   nearby free pockets, and macOS sleep does not consume routing wall caps.
 - See the [resolution evidence](docs/open-issue-resolution.md) for measured
   results and remaining validation limits.
+- KiCad 9 fixes: connectivity, board saving, DRC and zone-fill engines,
+  settings preserved.
 
 ### New in 0.5.13
 
@@ -266,8 +278,8 @@ tab; settings and job logs remain in the [data folder](#data-folder).
 
 ### Install from a ZIP
 
-Download `kicad-autorouter-0.5.13.zip` from the
-[release page](https://github.com/hulryung/kicad-autorouter/releases/tag/v0.5.13),
+Download `kicad-autorouter-0.5.14.zip` from the
+[release page](https://github.com/hulryung/kicad-autorouter/releases/tag/v0.5.14),
 then choose **Plugin and Content Manager → Install from File…** and restart
 KiCad. The release and PCM repositories distribute the same ZIP.
 
@@ -279,8 +291,8 @@ KiCad. The release and PCM repositories distribute the same ZIP.
 - The optional AI assistant requires one of: an authenticated `codex` or `claude`
   CLI, or the `anthropic` / `openai` package in KiCad's Python with an API key.
   DRC feedback uses `kicad-cli`.
-- The plugin has macOS, Windows and Linux paths. The 0.5.13 release was tested
-  on **macOS with KiCad 10.0.7**; that is the verified release environment.
+- The plugin has macOS, Windows and Linux paths. The 0.5.14 release was tested
+  on **macOS with KiCad 10.0.8**; that is the verified release environment.
 
 ### 한국어 설치 요약
 
