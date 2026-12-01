@@ -334,8 +334,8 @@ def make_worktree(run_dir, name):
         if p.returncode != 0:
             raise RuntimeError("could not carry the uncommitted changes into the worktree: " + p.stderr)
     for f in git("ls-files", "--others", "--exclude-standard").splitlines():
-        if f.startswith(".improve/"):
-            continue
+        if f.startswith((".improve/", ".claude/")) or not (REPO / f).is_file():
+            continue                    # run output, agent worktrees (nested checkouts), sockets
         dst = wt / f
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO / f, dst)
