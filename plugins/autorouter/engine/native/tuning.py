@@ -182,6 +182,16 @@ class _Room:
             self._add(t, [t.GetLayer()] if t.GetClass() != "PCB_VIA" else list(t.GetLayerSet().CuStack()))
         for pad in board.GetPads():
             self._add(pad, list(pad.GetLayerSet().CuStack()))
+        # the board's custom clearance rules (.kicad_dru): a meander bump
+        # laid at the net-class clearance next to an HV net sat 0.37 mm from
+        # it under a 0.6 mm rule
+        self.rules = None
+        self._rule_items: Dict[Tuple[int, str, str], object] = {}
+        try:
+            from . import dru
+            self.rules = dru.for_board(board)
+        except Exception:
+            self.rules = None
         self.keepouts = []
         from .extract import rule_areas
         for zone in rule_areas(board):
@@ -214,6 +224,37 @@ class _Room:
         for lid in layers:
             self.items.setdefault(lid, []).append((box, item, item.GetNetCode(), uid))
 
+    def _rule_item(self, code: int, ref: str = "", kind: str = "Track"):
+        """The net (and a pad's footprint) as the custom rules see it."""
+        key = (code, ref, kind)
+        got = self._rule_items.get(key)
+        if got is None:
+            from . import dru
+            net = self.board.FindNet(code)
+            if net is None:
+                got = dru.Item("Default", "", ref, kind)
+            else:
+                got = dru.Item(str(net.GetNetClassName()) or "Default", str(net.GetNetname()), ref, kind)
+            got = self._rule_items[key] = self.rules.normalise(got)
+        return got
+
+    def _rule_clearance(self, code: int, item, net: int) -> int:
+        """The custom-rule clearance between a track of net `code` and the
+        board item (strictest over the layers; 0 without rules)."""
+        if self.rules is None:
+            return 0
+        try:
+            cls = item.GetClass()
+            ref = ""
+            kind = "Via" if cls == "PCB_VIA" else "Track"
+            if cls == "PAD":
+                kind = "Pad"
+                fp = item.GetParentFootprint()
+                ref = str(fp.GetReference()) if fp is not None else ""
+            return int(self.rules.between(self._rule_item(code), self._rule_item(net, ref, kind)))
+        except Exception:
+            return 0
+
     def forget(self, item):
         lid, uid = item.GetLayer(), _uid(item)
         self.items[lid] = [e for e in self.items.get(lid, []) if e[3] != uid]
@@ -227,7 +268,7 @@ class _Room:
                 for i in range(len(pts) - 1)]
         xs = [p[0] for p in pts]
         ys = [p[1] for p in pts]
-        reach = width // 2 + clr + 1
+        reach = width // 2 + max(clr, self.rules.max_clearance if self.rules is not None else 0) + 1
         box = (min(xs) - reach, min(ys) - reach, max(xs) + reach, max(ys) + reach)
         if self.outline is not None:
             for x, y in pts:
@@ -258,6 +299,7 @@ class _Room:
                     need = max(clr, int(item.GetOwnClearance(lid)))
                 except Exception:
                     pass
+                need = max(need, self._rule_clearance(code, item, net))
             for s in segs:
                 try:
                     if shape.Collide(s, need):

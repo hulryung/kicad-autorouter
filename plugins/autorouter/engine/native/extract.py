@@ -1058,23 +1058,39 @@ def extract(board, options: NativeOptions, status=None, *, bounds_nm=None) -> Ro
                      (bb.GetX(), bb.GetY() + bb.GetHeight())):
             outline.Append(x, y)
     bb = outline.BBox()
-    ox, oy = bb.GetX() - MARGIN_NM, bb.GetY() - MARGIN_NM
-    w = int(math.ceil((bb.GetWidth() + 2 * MARGIN_NM) / pitch)) + 1
-    h = int(math.ceil((bb.GetHeight() + 2 * MARGIN_NM) / pitch)) + 1
-    full_grid_cells = w * h * len(layers)
     bounds = bounds_nm if bounds_nm is not None else scoped_grid_bounds(board, options)
-    windowed = False
-    if bounds is not None:
-        x0 = max(0, int(math.floor((bounds[0] - ox) / pitch)))
-        y0 = max(0, int(math.floor((bounds[1] - oy) / pitch)))
-        x1 = min(w - 1, int(math.ceil((bounds[2] - ox) / pitch)))
-        y1 = min(h - 1, int(math.ceil((bounds[3] - oy) / pitch)))
-        if x0 < x1 and y0 < y1 and (x1 - x0 + 1) * (y1 - y0 + 1) < w * h:
-            ox, oy = ox + x0 * pitch, oy + y0 * pitch
-            w, h = x1 - x0 + 1, y1 - y0 + 1
-            windowed = True
-            say(f"Scoped grid: {w} x {h} cells per layer ({w * h * len(layers) / full_grid_cells:.1%} of full board); "
-                f"{options.shove_margin_mm:g} mm routing margin")
+    coarse = max(10_000, int(round(getattr(options, "coarse_pitch_mm", 0.0) * 1_000_000)))
+    cap_cells = getattr(options, "grid_cells_cap", 0)
+    while True:
+        ox, oy = bb.GetX() - MARGIN_NM, bb.GetY() - MARGIN_NM
+        w = int(math.ceil((bb.GetWidth() + 2 * MARGIN_NM) / pitch)) + 1
+        h = int(math.ceil((bb.GetHeight() + 2 * MARGIN_NM) / pitch)) + 1
+        full_grid_cells = w * h * len(layers)
+        windowed = False
+        if bounds is not None:
+            x0 = max(0, int(math.floor((bounds[0] - ox) / pitch)))
+            y0 = max(0, int(math.floor((bounds[1] - oy) / pitch)))
+            x1 = min(w - 1, int(math.ceil((bounds[2] - ox) / pitch)))
+            y1 = min(h - 1, int(math.ceil((bounds[3] - oy) / pitch)))
+            if x0 < x1 and y0 < y1 and (x1 - x0 + 1) * (y1 - y0 + 1) < w * h:
+                ox, oy = ox + x0 * pitch, oy + y0 * pitch
+                w, h = x1 - x0 + 1, y1 - y0 + 1
+                windowed = True
+        if cap_cells and coarse > pitch and w * h * len(layers) > cap_cells:
+            # The finer second pass with its opens spread over the board: the
+            # read of such a grid (rasters, plane goals, every track claimed
+            # for shove) took the whole pass's time on a 200 x 100 mm board
+            # and no connection was tried. The pass keeps the first pass's
+            # pitch there, with all else it brings (neck width, cheaper
+            # vias, either pad end, shove).
+            say(f"Grid of {w} x {h} cells per layer at {pitch / 1e6:g} mm is too big to read in this pass's time: "
+                f"keeping the {coarse / 1e6:g} mm grid")
+            pitch = coarse
+            continue
+        break
+    if windowed:
+        say(f"Scoped grid: {w} x {h} cells per layer ({w * h * len(layers) / full_grid_cells:.1%} of full board); "
+            f"{options.shove_margin_mm:g} mm routing margin")
     grid = Grid(ox, oy, pitch, w, h, len(layers))
     window = (ox, oy, grid.nm_x(w - 1), grid.nm_y(h - 1))
 

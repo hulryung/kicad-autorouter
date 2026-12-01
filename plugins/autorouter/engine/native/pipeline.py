@@ -95,6 +95,7 @@ def fine_options(options: NativeOptions, failed_nets: List[str], board) -> Nativ
     vias, scoped to the open nets, no more pour vias."""
     fine = copy.deepcopy(options)
     fine.pitch_mm = max(0.025, options.pitch_mm / 2)
+    fine.coarse_pitch_mm = options.pitch_mm     # ...unless that grid is too big to read (grid_cells_cap)
     fine.via_cost = max(5, options.via_cost // 3)
     fine.max_expansions = options.max_expansions * 3
     fine.scope, fine.scope_nets, fine.scope_refs = SCOPE_SELECTION, list(failed_nets), []
