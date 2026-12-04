@@ -3604,6 +3604,11 @@ def extract(board, options: NativeOptions, status=None, *, bounds_nm=None) -> Ro
                      "all_connections": all_connections, "owner_maps": len(owners),
                      "fanout_vias": len(fanout), "stranded_pads": stranded_pads, "plane_nets": len(plane_codes), "stitch_spots": sum(len(v) for v in stitch.values()),
                      "escapes": dict(escape_stats),
+                     # routed nets all of whose connections this job had to
+                     # make: the board check after the run names any of them
+                     # it finds still apart (a route with no copper: #57)
+                     "whole_nets": sorted(nets[c].name for c, k in per_net.items()
+                                          if k and k == per_net_all[c] and nets[c].route),
                      # nets whose routes may end on their pour: the pipeline
                      # checks those joins against the refilled pour
                      "pour_joins": {nets[c].name: {"groups": g, "all": per_net_all[c], "scoped": per_net[c],
