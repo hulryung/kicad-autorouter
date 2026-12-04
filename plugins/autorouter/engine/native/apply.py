@@ -953,9 +953,11 @@ def widen_power(board, items, patterns, cap: int = 500_000, neck: int = 750_000,
     return widened
 
 
-def _pad_groups(board, conn, code):
-    """The net's pads in groups that its copper (fills included) connects."""
-    pads = [p for p in board.GetPads() if p.GetNetCode() == code]
+def _pad_groups(board, conn, code, pads=None):
+    """The net's pads in groups that its copper (fills included) connects
+    (pads: the net's pads, when the caller has them already)."""
+    if pads is None:
+        pads = [p for p in board.GetPads() if p.GetNetCode() == code]
     seen, groups = set(), []
     for p in pads:
         uid = str(p.m_Uuid.AsString())
