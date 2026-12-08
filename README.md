@@ -7,12 +7,12 @@ with a built-in router, signal-integrity settings and an optional AI assistant.
 The built-in router runs locally using KiCad's board model; no external routing
 service or AI account is required.
 
-**Current release:** [0.5.14 — stable](https://github.com/hulryung/kicad-autorouter/releases/tag/v0.5.14)
+**Current release:** [0.5.15 — stable](https://github.com/hulryung/kicad-autorouter/releases/tag/v0.5.15)
 
 **KiCad:** 9 and 10 · **License:** [MIT](LICENSE)
 
 The documentation below describes the current `main` branch. Changes after
-0.5.14 require a source installation until the next release.
+0.5.15 require a source installation until the next release.
 
 ## What is implemented
 
@@ -28,6 +28,15 @@ The documentation below describes the current `main` branch. Changes after
 | Custom design rules | Clearance rules from the board's `.kicad_dru` (net class, net name and footprint conditions): an 8 mm HV-to-logic gap is kept while routing (cut back where the placement already puts pads closer, so they stay reachable), a fine-pitch part's relief lets its pins be reached. |
 | Board setup | A check of Board Setup and the project's net classes before routing (outline, minimums, fabrication rules, net class patterns that match no net, pairs and power nets left in Default, pre-defined sizes, unfilled zones) with fixes to tick and apply. |
 | Workflow | Live routing display, cancellation, undo through KiCad, persistent options, a pre-flight check before each run, per-board design intent and job logs. |
+
+### New in 0.5.15
+
+- Two facing pads closer than their exits (1206 resistors in series, 0.8 mm
+  apart) are joined pad to pad. A route between them could be trimmed to
+  nothing and still count as made, leaving the link open with an empty
+  failed list ([#57](https://github.com/hulryung/kicad-autorouter/issues/57)).
+- A routed net that the finished board still holds apart is now reported in
+  the job's failed list, with the pads left apart.
 
 ### New in 0.5.14
 
@@ -278,8 +287,8 @@ tab; settings and job logs remain in the [data folder](#data-folder).
 
 ### Install from a ZIP
 
-Download `kicad-autorouter-0.5.14.zip` from the
-[release page](https://github.com/hulryung/kicad-autorouter/releases/tag/v0.5.14),
+Download `kicad-autorouter-0.5.15.zip` from the
+[release page](https://github.com/hulryung/kicad-autorouter/releases/tag/v0.5.15),
 then choose **Plugin and Content Manager → Install from File…** and restart
 KiCad. The release and PCM repositories distribute the same ZIP.
 
@@ -291,7 +300,7 @@ KiCad. The release and PCM repositories distribute the same ZIP.
 - The optional AI assistant requires one of: an authenticated `codex` or `claude`
   CLI, or the `anthropic` / `openai` package in KiCad's Python with an API key.
   DRC feedback uses `kicad-cli`.
-- The plugin has macOS, Windows and Linux paths. The 0.5.14 release was tested
+- The plugin has macOS, Windows and Linux paths. The 0.5.15 release was tested
   on **macOS with KiCad 10.0.8**; that is the verified release environment.
 
 ### 한국어 설치 요약

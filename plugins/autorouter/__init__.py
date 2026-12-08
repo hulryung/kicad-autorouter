@@ -7,7 +7,7 @@ and an AI assistant (Codex/Claude CLI or API) that drives it.
 """
 import os
 
-__version__ = "0.5.14"
+__version__ = "0.5.15"
 __author__ = "hulryung"
 __license__ = "MIT"
 
