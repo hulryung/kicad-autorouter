@@ -1101,12 +1101,37 @@ class Router:
         a_cells, _ = self._component(conn.net, conn.a)
         start_root, end_root = (root_a, root_b) if cells[0] in a_cells else (root_b, root_a)
         end_copper = copper_of.get(end_root, set())
+        start_copper = copper_of.get(start_root, set())
+        if end_copper and start_copper and (cells[0] in end_copper or cells[-1] in start_copper):
+            # Two pads facing each other across a gap shorter than their
+            # stubs (1206 resistors in series, 0.8 mm apart): each exit lies
+            # on the other pad, and the search runs from one exit to the
+            # other, over both pads backwards. The trims below would cut it
+            # to the one cell it starts on: no copper, yet the connection
+            # counted as joined (issue #57). Keep the shortest stretch that
+            # runs from one pad's copper to the other's, the bridge over the
+            # gap, from the start pad's side to the end pad's.
+            best = None
+            last = {}                         # copper -> index of the last cell seen in it
+            for k, c in enumerate(cells):
+                for here, other in ((start_copper, end_copper), (end_copper, start_copper)):
+                    if c in here:
+                        j = last.get(id(other))
+                        if j is not None and (best is None or k - j < best[1] - best[0]):
+                            best = (j, k, here is start_copper)
+                for cop in (start_copper, end_copper):
+                    if c in cop:
+                        last[id(cop)] = k
+            if best is not None:
+                j, k, reverse = best
+                run = cells[j:k + 1]
+                return run[::-1] if reverse else run
+            return cells
         if end_copper and cells[-1] not in end_copper:
             for k, c in enumerate(cells):
                 if c in end_copper:
                     cells = cells[:k + 1]
                     break
-        start_copper = copper_of.get(start_root, set())
         if start_copper and cells[0] not in start_copper:
             for k in range(len(cells) - 1, 0, -1):
                 if cells[k] in start_copper:
@@ -1354,6 +1379,10 @@ class Router:
             return list(out)
 
         pa, pb = pads(ca), pads(cb)
+        # the pads' own copper: a track on it takes no room from another
+        # pad's outlet, even where two outlet lanes overlap (-1) over the
+        # pad (the first link of a 1206 string, issue #57)
+        own_copper = (ca.copper or set()) | (cb.copper or set())
         best = None
         for (la, ax, ay) in pa:
             for (lb, bx, by) in pb:
@@ -1382,7 +1411,7 @@ class Router:
                                 if ok and p.lane_guard is not None:
                                     for idx in grid.segment_cells(layer, *pts[i], *pts[i + 1], max(grid.pitch // 2, w // 2)):
                                         g = p.lane_guard[idx]
-                                        if g and g != net.code and g != BODY_LANE:
+                                        if g and g != net.code and g != BODY_LANE and idx not in own_copper:
                                             ok = False
                                             break
                                 if not ok:

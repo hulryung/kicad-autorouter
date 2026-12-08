@@ -895,11 +895,53 @@ def check_plane_pads(board, out: JobResult, skip_patterns=(), refill: bool = Tru
         for d in still:
             lines.append(f"{d['net']}: {d['groups'] - 1} pad group(s) not joined to the pour "
                          f"({', '.join(d['pads'])})")
-    found = [{k: v for k, v in d.items() if k != "uuids"} for d in lost] + still
+    try:
+        apart = _open_routed_nets(board, out, skip_patterns)
+    except Exception as e:
+        out.stats["routed_open_error"] = repr(e)
+        apart = []
+    if apart:
+        out.stats["routed_nets_open"] = apart
+        for d in apart:
+            lines.append(f"{d['net']}: {d['groups'] - 1} pad group(s) left without copper to the rest "
+                         f"({', '.join(d['pads'])})")
+    found = [{k: v for k, v in d.items() if k != "uuids"} for d in lost] + still + apart
     if found:
         out.failed = sorted(set(out.failed) | {d["net"] for d in found})
         out.failed_detail = list(out.failed_detail) + found
     return lines
+
+
+def _open_routed_nets(board, out: JobResult, skip_patterns=()) -> List[dict]:
+    """Routed nets the job had all the connections of (extract's
+    "whole_nets") that the finished board still holds in more than one pad
+    group, and that out.failed does not name already: a connection the
+    router counted as joined that ended without copper (issue #57: a route
+    trimmed to nothing between two facing 1206 pads) would otherwise leave
+    failed empty with the net open. [{"net", "groups", "pads", "reason"}]."""
+    names = set(out.stats.get("whole_nets") or ()) - set(out.failed)
+    if not names:
+        return []
+    conn = board.GetConnectivity()
+    by_net: Dict[int, list] = {}
+    for pad in board.GetPads():
+        by_net.setdefault(pad.GetNetCode(), []).append(pad)
+    found = []
+    for name in sorted(names):
+        if _skipped(name, skip_patterns):
+            continue
+        net = board.FindNet(name)
+        if net is None:
+            continue
+        code = net.GetNetCode()
+        groups = native_apply._pad_groups(board, conn, code, by_net.get(code, []))
+        if len(groups) <= 1:
+            continue
+        apart = [_pad_label(p) for g in groups[1:] for p in g][:8]
+        found.append({"net": name, "groups": len(groups), "pads": apart,
+                      "reason": f"{len(groups) - 1} pad group(s) not joined to the rest of the net on the "
+                                f"finished board (the router counted the connection as made)"})
+    return found
 
 
 def _open_pour_nets(board, codes, skip_patterns=(), refill: bool = True) -> List[dict]:

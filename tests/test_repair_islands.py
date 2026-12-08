@@ -118,7 +118,8 @@ def make_board(ring=True, extra=(), surface=True, thermal_pth=False, graphic=Fal
         k.SetIsRuleArea(True)
         k.SetDoNotAllowVias(True)
         k.SetDoNotAllowTracks(False)
-        k.SetDoNotAllowZoneFills(False)
+        (k.SetDoNotAllowZoneFills if hasattr(k, "SetDoNotAllowZoneFills")
+         else k.SetDoNotAllowCopperPour)(False)          # KiCad 9's name
         k.SetLayerSet(pcbnew.LSET.AllCuMask())
         o = k.Outline()
         o.NewOutline()
