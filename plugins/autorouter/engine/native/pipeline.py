@@ -284,6 +284,19 @@ def _progress_lines(progress, status, every: float = PROGRESS_LINE_S):
     return tell
 
 
+def _note_untried(out, problem, result, status) -> None:
+    """Connections the pass's time ran out on before their first search: a
+    set-up that ate the budget must not read as routes that were not found."""
+    n = sum(str(d.get("verdict", "")).startswith("not_attempted_") for d in result.failed_detail)
+    if not n:
+        return
+    out.stats["not_tried"] = n
+    if status and result.timed_out:
+        status(f"Time ran out before {n} of {len(problem.connections)} connection(s) were tried "
+               f"(reading the board took {problem.stats.get('extract_seconds', 0.0):.0f} s): "
+               "a longer limit, a coarser grid or a smaller scope leaves more of it for the search.")
+
+
 def _run_job(board, options: NativeOptions, status, progress, on_path, on_remove, cancelled, escalate,
              apply_paths, extract_fn, on_layers, placed, on_board) -> JobResult:
     """The whole job, in the order a designer works:
@@ -449,6 +462,7 @@ def _run_job(board, options: NativeOptions, status, progress, on_path, on_remove
     out.pair_vias = getattr(result, "pair_vias", 0)
     out.pair_log = list(getattr(result, "pair_log", []))
     out.failed_detail = list(getattr(result, "failed_detail", []))
+    _note_untried(out, problem, result, status)
     out.seconds = result.seconds
     out.cancelled = result.cancelled
     out.timed_out = result.timed_out

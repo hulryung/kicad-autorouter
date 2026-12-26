@@ -161,6 +161,18 @@ def load(board) -> SiConfig:
         return SiConfig()
 
 
+def load_problem(board) -> str:
+    """Why the board's intent file cannot be used ("" = it can, or there is none)."""
+    p = config_path(board)
+    if p is None or not p.exists():
+        return ""
+    try:
+        SiConfig.from_dict(json.loads(p.read_text(encoding="utf-8")))
+    except Exception as e:
+        return str(e) or repr(e)
+    return ""
+
+
 def save(board, cfg: SiConfig) -> Optional[Path]:
     p = config_path(board)
     if p is None:

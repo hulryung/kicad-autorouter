@@ -59,12 +59,12 @@ def drc_summary(board, workdir: Path, limit: int = 40, *, all_severities: bool =
             worker = subprocess.run([python_executable(), "-c", code,
                         str(Path(__file__).resolve().parents[3]), str(copy)],
                         env=dict(os.environ, KICAD_AUTOROUTER_NO_REGISTER="1"),
-                        capture_output=True, text=True, timeout=120)
+                        capture_output=True, text=True, errors="replace", timeout=120)
             if worker.returncode:
                 raise RuntimeError(f"DRC refill failed: {worker.stderr[-1000:]}")
             refill = []
         result = subprocess.run([cli, "pcb", "drc", "--format", "json"] + ([] if all_severities else ["--severity-error"]) + refill +
-                        ["-o", str(report), str(copy)], capture_output=True, text=True, timeout=300)
+                        ["-o", str(report), str(copy)], capture_output=True, text=True, errors="replace", timeout=300)
         if result.returncode != 0:
             raise RuntimeError(f"kicad-cli DRC failed ({result.returncode}): {(result.stderr or result.stdout)[-1000:]}")
         data = json.loads(report.read_text(encoding="utf-8"))

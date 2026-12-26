@@ -190,7 +190,7 @@ class NativeOptions:
                                        # can otherwise grind for hours with the counter standing still
     # A wall-clock cap on the whole job on top of time_limit_s, which benchmarks count in search work
     # only: wide isolation rings, board reads and clean-up are not search work and once took a
-    # "10-minute" run four hours. None = automatic (3x the time limit, at least limit + 20 min;
+    # "10-minute" run four hours. None = automatic (1.5x the time limit plus 2 min;
     # none without a time limit), 0 = no cap. wall_deadline is the epoch-based, sleep-adjusted time (watchdog.wall_time()) set by
     # the pipeline for every pass.
     wall_limit_s: Optional[float] = None

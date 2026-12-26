@@ -265,7 +265,9 @@ class AutorouterDialog(wx.Dialog):
                                            majorDimension=1, style=wx.RA_SPECIFY_COLS)
         self.existing_choice.SetToolTip("Keep: what is routed stays as it is (with 'Move existing tracks' on, "
                                         "unlocked tracks may still be shoved aside); only connections KiCad "
-                                        "shows in the ratsnest are routed. Remove: a fresh start for the scope.")
+                                        "shows in the ratsnest are routed. Remove: every track and via on the board "
+                                        "goes, locked ones and those outside the scope too; only the scope is "
+                                        "routed again.")
         self.refill = check("Refill copper zones when done",
                             "Pours are refilled around the new tracks and vias, as Edit > Fill All "
                             "Zones would; otherwise the DRC reports the stale fills.")
@@ -782,6 +784,11 @@ class AutorouterDialog(wx.Dialog):
         if options.routable_layers and not any(options.routable_layers):
             wx.MessageBox("Enable at least one routable layer.", "Autorouter", wx.ICON_WARNING, self)
             return
+        # before anything is done to the board: the run may start by removing its tracks
+        if self.scope_choice.GetSelection() == 2 and not self.sheet_list.GetCheckedItems():
+            wx.MessageBox("Tick at least one schematic sheet, or route the whole board.",
+                          "Autorouter", wx.ICON_WARNING, self)
+            return
         if not self._preflight():
             return
         self._save_settings()
@@ -874,10 +881,6 @@ class AutorouterDialog(wx.Dialog):
         if plan is not None and (native.impedance or native.length_groups):
             for line in [l for l in plan.lines if not l.startswith("  ")] + [f"warning: {w}" for w in plan.warnings]:
                 self._append_log("[plugin] " + line)
-        if native.scope == SCOPE_SHEETS and not native.scope_sheets:
-            wx.MessageBox("Tick at least one schematic sheet, or route the whole board.",
-                          "Autorouter", wx.ICON_WARNING, self)
-            return
         self._set_busy(True)
         self._show_progress("Reading the board...", None)
         started = time.time()

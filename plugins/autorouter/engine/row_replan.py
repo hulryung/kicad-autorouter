@@ -469,7 +469,7 @@ def replan_row(
         trimmed = 0
         label = "after"
         for iteration in range(4):
-            data = json.loads((work / label / "drc.json").read_text())
+            data = json.loads((work / label / "drc.json").read_text(encoding="utf-8"))
             dangling = {
                 item["uuid"]
                 for v in data.get("violations", [])

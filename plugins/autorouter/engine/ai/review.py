@@ -148,7 +148,8 @@ class Reviewer:
     def _verify(self) -> dict:
         drc = context.drc_summary(self.board, self.workdir / "verify")
         if not drc.get("available"):
-            return {"violations": 0, "unconnected": self.board.GetConnectivity().GetUnconnectedCount(True)}
+            return {"violations": 0, "unconnected": self.board.GetConnectivity().GetUnconnectedCount(True),
+                    "drc_available": False}
         return {"violations": sum(drc.get("violations_by_type", {}).values()),
                 "unconnected": drc.get("unconnected_total", 0)}
 

@@ -20,3 +20,15 @@ assert r._find(1,0)!=r._find(1,1),'impossible crossing should remain open'
 assert any(x.existing and x.path.segments==path.segments for x in r.paths.values())
 assert result.failed and all(c.net==1 for c in result.failed)
 print('test_scoped_shove_preserves_connections: passed')
+
+# The board's own movable pieces are not routes of the run: a job that had
+# tried nothing yet read "0/58 connections tried, 350 routed".
+p=make_problem(layers=1,w=60,h=40)
+add_net(p,1,(0,5),(59,5));add_net(p,2,(5,30),(50,30))
+p.connections=p.connections[:1]
+path.segments[:]=[(0,5*PITCH,30*PITCH,50*PITCH,30*PITCH)]
+p.existing=[ExistingPath(path,[(0,1)],0,[p.grid.index(0,x,30) for x in range(5,51)],[])]
+seen=[]
+result=router.run(p,progress=lambda done,total,routed,failed,name: seen.append(routed))
+assert result.routed==1 and seen and max(seen)==1,seen
+print('test_scoped_shove_preserves_connections: board pieces not counted as routed')

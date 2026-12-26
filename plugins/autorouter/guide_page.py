@@ -102,10 +102,12 @@ class GuidePage(wx.Panel):
         g = dict(g)
         try:
             edited = json.loads(self.json.GetValue() or "{}")
+            if not isinstance(edited, dict):
+                raise ValueError("not an object")
             g["style"] = edited.get("style", g.get("style", {}))
             g["options"] = edited.get("options", g.get("options", {}))
         except ValueError:
-            self.log("[guide] the settings box is not valid JSON; the saved guide is used")
+            self.log("[guide] the settings box is not a valid JSON object; the saved guide is used")
         return g
 
     def _show(self):
@@ -172,11 +174,11 @@ class GuidePage(wx.Panel):
         try:
             with wx.BusyInfo("Asking the assistant to write the guide..."):
                 g = guides.describe(backend, text, self.board, self.workdir(), poll=lambda: wx.SafeYield(self, True))
+            saved = guides.save(g)              # refuses values the router cannot use
         except Exception as e:
             logger.exception("Describing a guide")
             wx.MessageBox(f"The assistant could not write a guide: {e}", "Autorouter", wx.ICON_ERROR, self)
             return
-        saved = guides.save(g)
         self.log(f"[guide] written by the assistant: {g['name']} ({saved})")
         self._reload(Path(saved).stem)
 

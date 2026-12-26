@@ -20,6 +20,7 @@ approach itself. A request in plain words becomes a guide through the model
 Built-in guides live in plugin_resources/guides/; the user's own (learnt
 from a board, written by the model, edited) in the plugin's data folder.
 """
+import hashlib
 import json
 import math
 import re
@@ -64,7 +65,12 @@ def user_dir() -> Path:
 
 
 def _slug(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40] or "guide"
+    slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    if len(slug) > 40 or any(ord(c) > 127 and c.isalnum() for c in text):
+        # what the slug cannot show (a Korean name, a long tail) still tells
+        # guides apart: without it they all share one file and overwrite it
+        return (slug[:31].rstrip("-") or "guide") + "-" + hashlib.sha1(text.encode("utf-8")).hexdigest()[:8]
+    return slug or "guide"
 
 
 def validate(g):

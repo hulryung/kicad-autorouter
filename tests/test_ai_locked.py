@@ -54,6 +54,22 @@ def main():
     result = editor.apply([dict(type='set_via_near', diameter_mm=1.2, drill_mm=0.5, **near)])[0]
     assert not result.ok and result.data['verify']['rolled_back']
     assert track_signature(via) == signature, 'rollback lost per-layer via diameters'
+    # a rolled-back move to the other side restores the orientation as well
+    fp.SetLocked(False)
+    for angle in (0, 30, 90):
+        fp.SetOrientationDegrees(angle)
+        placed = protected_state(board), [(p.GetPosition().x, p.GetPosition().y) for p in fp.Pads()]
+        calls = iter([{'violations': 0}, {'violations': 1}])
+        result = editor.apply([dict(type='move_footprint', ref=fp.GetReference(), x_mm=100, y_mm=90,
+                                    rotation_deg=45, side='back')])[0]
+        assert not result.ok and result.data['verify']['rolled_back']
+        assert (protected_state(board), [(p.GetPosition().x, p.GetPosition().y) for p in fp.Pads()]) == placed, angle
+    # a DRC that did not run is no measurement: no rollback, no claim of 5 -> 0
+    for counts in ([{'violations': 0, 'drc_available': False}, {'violations': 5}],
+                   [{'violations': 5}, {'violations': 0, 'drc_available': False}]):
+        calls = iter(counts)
+        result = editor.apply([dict(type='set_track_width', net='/CANH', width_mm=0.3)])[0]
+        assert result.ok and 'not verified' in result.detail, result
     editor.verify_fn = None
     assert editor.apply([dict(type='remove_tracks', nets=['/CANH'])])[0].ok
     assert not list(board.GetTracks())

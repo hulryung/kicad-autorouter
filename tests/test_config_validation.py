@@ -39,6 +39,14 @@ def main():
                 pass
             else:
                 raise AssertionError(g)
+        # names a slug cannot show must not share one file (each overwrote the last)
+        long = 'signals outside and planes inside with wide power '
+        names = ['전원 넓게', '신호 바깥층', long + 'rails', long + 'pours']
+        paths = [guides.save({'name': n}) for n in names]
+        assert len(set(paths)) == len(names), paths
+        assert [json.loads(p.read_text(encoding='utf-8'))['name'] for p in paths] == names
+        assert guides.save({'name': names[0], 'summary': 'again'}) == paths[0], 'the same name is the same guide'
+        assert guides.save({'name': 'Plain name'}).name == 'plain-name.json'
         boardpath = Path(tmp) / 'board.kicad_pcb'
         board = type('Board', (), {'GetFileName': lambda self: str(boardpath)})()
         rules = boardpath.with_suffix('.kicad_dru')
