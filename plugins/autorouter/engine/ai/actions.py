@@ -216,7 +216,9 @@ class BoardActions:
             if before is not None and result.ok:
                 after = self._measure()
                 result.data["verify"] = {"before": before, "after": after}
-                worse = (after.get("violations", 0) > before.get("violations", 0))
+                # a DRC that did not run says nothing: its 0 is not a count
+                known = all("error" not in m and m.get("drc_available", True) for m in (before, after))
+                worse = known and after.get("violations", 0) > before.get("violations", 0)
                 if worse and act.get("type") in ROLLBACK and not act.get("force") and (self._added or self._undo):
                     for item in self._added:
                         try:
@@ -240,6 +242,8 @@ class BoardActions:
                     result.data["verify"]["rolled_back"] = True
                 elif worse:
                     result.detail += f" (DRC violations {before.get('violations')} -> {after.get('violations')})"
+                elif not known:
+                    result.detail += " (not verified: the DRC did not run)"
                 else:
                     result.detail += (f" (DRC {before.get('violations')}->{after.get('violations')}, "
                                       f"unconnected {before.get('unconnected')}->{after.get('unconnected')})")
@@ -378,8 +382,9 @@ class BoardActions:
         old_pos = pcbnew.VECTOR2I(fp.GetPosition())
         old_rot = fp.GetOrientationDegrees()
         old_flipped = fp.IsFlipped()
-        self._undo.append(lambda: (fp.SetPosition(old_pos), fp.SetOrientationDegrees(old_rot),
-                                   fp.IsFlipped() != old_flipped and fp.Flip(fp.GetPosition(), False)))
+        # back on its side first: a flip mirrors the orientation it finds
+        self._undo.append(lambda: (fp.IsFlipped() != old_flipped and fp.Flip(fp.GetPosition(), False),
+                                   fp.SetOrientationDegrees(old_rot), fp.SetPosition(old_pos)))
         changes = []
         if act.get("x_mm") is not None and act.get("y_mm") is not None:
             fp.SetPosition(pcbnew.VECTOR2I(int(round(act["x_mm"] * 1e6)), int(round(act["y_mm"] * 1e6))))

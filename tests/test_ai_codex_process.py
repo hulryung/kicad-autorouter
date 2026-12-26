@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -40,6 +41,23 @@ def main():
             assert captured[0].poll() is not None, f'{mode} left the CLI alive'
             assert captured[0].stdout.closed
             assert 'fixture output' in (work / 'codex-exec.log').read_text()
+        # a CLI that never reads a prompt larger than the pipe: the write must
+        # not hold up the timeout
+        helper.write_text('import time\ntime.sleep(15)\n')
+        captured = []
+        def deaf(cmd, **kwargs):
+            captured.append(original([sys.executable, str(helper)], **kwargs))
+            return captured[-1]
+        started = time.monotonic()
+        with patch.object(codex.subprocess, 'Popen', side_effect=deaf):
+            try:
+                codex.run('ignored', 'p' * 1_000_000, root / 'deaf', timeout=0.5)
+            except codex.CodexError as exc:
+                assert 'did not answer' in str(exc), exc
+            else:
+                raise AssertionError('no reply expected')
+        assert time.monotonic() - started < 10, 'the prompt write blocked the timeout'
+        assert captured[0].poll() is not None
     print('test_ai_codex_process: cancelled/timed-out CLI reaped; failed exit rejected; logs retained')
 
 

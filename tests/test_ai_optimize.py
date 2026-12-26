@@ -7,6 +7,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'plugins'))
+try:
+    import pcbnew  # noqa: F401  (headless imports the native engine)
+except ImportError:
+    print("test_ai_optimize: skipped (needs KiCad's Python)")
+    sys.exit(0)
 from autorouter.engine.ai import context, headless, optimize, review
 
 

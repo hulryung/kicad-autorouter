@@ -20,6 +20,7 @@ Builds the boards in memory. Needs KiCad's Python; skips otherwise.
 
   <KiCad python3> tests/test_shove_scope.py
 """
+import dataclasses
 import sys
 from pathlib import Path
 
@@ -264,6 +265,14 @@ def main():
         check(f"margin {margin:g}: the near track is movable", "NEAR" in moving, str(moving))
         check(f"margin {margin:g}: the far track {'moves' if far_moves else 'stays put'}",
               ("FAR" in moving) == far_moves, str(moving))
+    # the pour passes route no connection and rip nothing up: reading the tracks
+    # as movable paths there only cost the job its time (issue #53)
+    board, nets = far_board()
+    opts = NativeOptions(pitch_mm=0.1, shove=True, scope=SCOPE_SELECTION, scope_nets=["SIG"], scoped_grid=False)
+    signals = extract.extract(board, opts)
+    pours = extract.extract(board, dataclasses.replace(opts, pours_only=True))
+    check("pour pass: tracks are fixed copper, movable in the signal pass",
+          signals.existing and not pours.existing, f"{len(signals.existing)} / {len(pours.existing)}")
     board, nets = far_board()
     job = pipeline.run_job(board, NativeOptions(pitch_mm=0.1, shove=True, scope=SCOPE_SELECTION, scope_nets=["SIG"]))
     check("near/far: SIG is routed", not job.failed, str(job.failed))

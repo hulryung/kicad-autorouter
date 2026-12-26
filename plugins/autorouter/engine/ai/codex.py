@@ -90,11 +90,6 @@ def run(binary: str, prompt: str, workdir: Path, schema: Optional[dict] = None, 
         kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     proc = subprocess.Popen(cmd, cwd=str(workdir), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", **kwargs)
-    try:
-        proc.stdin.write(prompt)
-        proc.stdin.close()
-    except OSError:
-        pass
     started = time.time()
     output: List[str] = []
     import threading
@@ -108,8 +103,22 @@ def run(binary: str, prompt: str, workdir: Path, schema: Optional[dict] = None, 
                 if on_output:
                     on_output(line.rstrip("\n"))
 
+    def feed():
+        # a prompt larger than the pipe blocks until the CLI reads it: on its
+        # own thread, so Cancel and the timeout still end a CLI that does not
+        try:
+            proc.stdin.write(prompt)
+        except OSError:
+            pass
+        finally:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+
     t = threading.Thread(target=pump, daemon=True)
     t.start()
+    threading.Thread(target=feed, daemon=True).start()
     try:
         while proc.poll() is None:
             if cancelled and cancelled():

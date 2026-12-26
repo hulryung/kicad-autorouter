@@ -3134,7 +3134,9 @@ class Router:
             # the counter that stands still through the rip-up rounds
             watchdog.stage(f"{stage}{name}")       # timed; its stack logged if it stalls
             if progress:
-                progress(done, total, len(self.paths), len(failed), f"{stage}{name}")
+                # shove mode: the board's own movable pieces are paths too, not routes
+                routed = sum(not path.existing for path in self.paths.values())
+                progress(done, total, routed, len(failed), f"{stage}{name}")
 
         deadline = clock_started + opts.time_limit_s if opts.time_limit_s and opts.time_limit_s > 0 else None
         pass_deadline = getattr(opts, "pass_deadline", 0.0) or 0.0

@@ -37,7 +37,7 @@ def _snapshot_rules(board, path):
         # default SaveProjectAs path does not on KiCad 9.
         manager = getattr(board, '_autorouter_settings_manager', None) or pcbnew.GetSettingsManager()
         manager.SaveProjectCopy(str(path), project)
-    data = json.loads(path.read_text()) if path.exists() else {}
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     data.setdefault('meta', {'version': 1, 'filename': path.name})
     settings = board.GetDesignSettings()
     rules = data.setdefault('board', {}).setdefault('design_settings', {}).setdefault('rules', {})
@@ -65,7 +65,7 @@ def _snapshot_rules(board, path):
             else:
                 row.pop(key, None)
     net_settings['classes'] = list(classes.values())
-    path.write_text(json.dumps(data, indent=2) + '\n')
+    path.write_text(json.dumps(data, indent=2) + '\n', encoding="utf-8")
 
 
 def load_copy(path, template):

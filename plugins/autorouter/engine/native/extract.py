@@ -1749,8 +1749,9 @@ def extract(board, options: NativeOptions, status=None, *, bounds_nm=None) -> Ro
         # exact-shape copper index so pad escapes are planned around it
         is_movable = False
         if options.shove and code in nets and nets[code].route and cls in ("PCB_TRACK", "PCB_VIA"):
-            far = False
-            if region is not None and code not in region[0] and not item.IsLocked():
+            # the pour passes rip nothing up: every track is fixed copper there
+            far = options.pours_only
+            if not far and region is not None and code not in region[0] and not item.IsLocked():
                 bb = item.GetBoundingBox()
                 far = not region[1]((bb.GetLeft(), bb.GetTop(), bb.GetRight(), bb.GetBottom()))
                 far_kept += far

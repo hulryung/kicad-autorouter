@@ -23,7 +23,7 @@ def main():
     if board is None:
         parser.error('could not load input board')
     try:
-        report=replicate_channel(board,json.loads(args.mapping.read_text()),args.output)
+        report=replicate_channel(board,json.loads(args.mapping.read_text(encoding="utf-8")),args.output)
     except (ValueError,RuntimeError) as error:
         parser.exit(1,str(error)+'\n')
     print(json.dumps(report,indent=2))

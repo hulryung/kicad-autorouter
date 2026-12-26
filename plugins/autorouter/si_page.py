@@ -1,6 +1,9 @@
 """The dialog's "Signal integrity" tab: the stackup, impedance classes,
 length groups and the routing order, kept per board in
 <board>.autorouter.json (engine/si.py)."""
+import shutil
+import time
+
 import wx
 import wx.grid
 
@@ -220,6 +223,7 @@ class SiPage(wx.Panel):
     # ---- the config ------------------------------------------------------------
 
     def set_config(self, cfg: si.SiConfig):
+        self._loaded = cfg                            # keeps what the page has no control for
         self.stackup.SetSelection(self.stackups.index(cfg.stackup) if cfg.stackup in self.stackups else 0)
         self.fab_name = cfg.fab if fab.get(cfg.fab) is not None else fab.NONE
         for grid in (self.zgrid, self.lgrid):
@@ -237,11 +241,16 @@ class SiPage(wx.Panel):
         self.pair_span.SetValue(cfg.pair_min_span_mm)
         self.pair_uncoupled.SetValue(cfg.pair_uncoupled_max_mm)
         p = si.config_path(self.board)
-        self.where.SetLabel(f"Saved with the board: {p.name}" if p else "")
+        problem = si.load_problem(self.board)
+        self.where.SetLabel(f"{p.name} cannot be read, defaults shown: {problem[:80]}" if problem else
+                            f"Saved with the board: {p.name}" if p else "")
         self.compute()
 
     def config(self) -> si.SiConfig:
         cfg = si.SiConfig()
+        # set in the file only
+        cfg.group_patterns = {k: list(v) for k, v in self._loaded.group_patterns.items()}
+        cfg.pair_skew_mm = self._loaded.pair_skew_mm
         cfg.stackup = self.stackups[max(0, self.stackup.GetSelection())]
         cfg.fab = self.fab_name
         for grid in (self.zgrid, self.lgrid):
@@ -278,8 +287,17 @@ class SiPage(wx.Panel):
                 or cfg.stackup != stk.BOARD or cfg.fab or not cfg.kicad_patterns or not cfg.rounded or cfg.pair_min_span_mm != 3.0 \
                 or cfg.pair_uncoupled_max_mm != 5.0:
             try:
+                if si.load_problem(self.board):
+                    # a file with a typo in it reads as the defaults: it is not
+                    # overwritten with them, and kept aside once there is more to save
+                    if cfg.to_dict() == si.SiConfig().to_dict():
+                        self.log(f"[plugin] {p.name} cannot be read; it is left as it is")
+                        return
+                    aside = p.with_name(f"{p.name}.{time.strftime('%Y%m%d-%H%M%S')}.bak")
+                    shutil.copy2(p, aside)
+                    self.log(f"[plugin] {p.name} could not be read; the old file is kept as {aside.name}")
                 si.save(self.board, cfg)
-            except OSError as e:
+            except (OSError, ValueError) as e:        # a negative gap, say: never keep the dialog from closing
                 self.log(f"[plugin] could not save {p.name}: {e}")
 
     def compute(self):

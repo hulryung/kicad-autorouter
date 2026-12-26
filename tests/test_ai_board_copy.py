@@ -3,6 +3,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'plugins'))
 
@@ -26,6 +27,15 @@ def main():
     projects = project_slots()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
+        # KiCad writes the project in UTF-8 whatever the locale (Windows: cp949, cp1252)
+        named = pcbnew.LoadBoard(str(source))
+        named.GetDesignSettings().m_NetSettings.SetNetclass('전원', pcbnew.NETCLASS('전원'))
+        read = Path.read_text
+        with patch.object(Path, 'read_text', lambda self, encoding=None, errors=None:
+                          read(self, encoding or 'cp949', errors)):
+            board_copy.snapshot(named, root / 'named' / 'board.kicad_pcb')
+        saved = json.loads((root / 'named' / 'board.kicad_pro').read_text(encoding='utf-8'))
+        assert '전원' in [c['name'] for c in saved['net_settings']['classes']]
         initial = board_copy.snapshot(board, root / 'input.kicad_pcb')
         assert manager.GetProject(str(initial.with_suffix('.kicad_pro'))) is None
         candidate = board_copy.load_copy(initial, board)
