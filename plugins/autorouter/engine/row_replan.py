@@ -14,6 +14,8 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from .compat import is_pour
+
 
 def _local(
     b, rect, names, footprint, opts, escape_depth, stagger, escape_layers, status
@@ -368,7 +370,7 @@ def replan_row(
         board.FindNet(n) is None or board.FindNet(n).GetNetCode() <= 0 for n in names
     ):
         raise ValueError("unknown selected net")
-    if any(z.GetNetname() in names and not z.GetIsRuleArea() for z in board.Zones()):
+    if any(z.GetNetname() in names and is_pour(z) for z in board.Zones()):
         raise ValueError(
             "selected plane nets are not supported by local escape replanning"
         )

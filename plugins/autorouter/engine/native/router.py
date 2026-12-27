@@ -526,9 +526,11 @@ def _merge_collinear(segments):
 
 class Router:
     def __init__(self, problem: RoutingProblem):
+        t0 = time.time()
         self.p = problem
         self.grid = problem.grid
         self.opts = problem.options
+        watchdog.stage(f"claiming {len(problem.existing)} movable path(s)" if problem.existing else "router setup")
         self.horizontal = [l.horizontal for l in problem.layers]
         self.routable = [l.routable for l in problem.layers]
         self.plane_nets = [l.plane_net for l in problem.layers]
@@ -564,6 +566,7 @@ class Router:
         # entered below: the pipeline removes board items by path id
         self.next_pid = max([self.next_pid] + [ex.path.pid + 1 for ex in problem.existing])
         for ex in problem.existing:
+            watchdog.tick()
             net = problem.nets.get(ex.path.net)
             if net is None or not net.clusters:
                 continue
@@ -582,6 +585,7 @@ class Router:
         for code in {ex.path.net for ex in problem.existing}:
             if code in self.parent:
                 self._rebuild_union(code)
+        problem.stats["router_init_seconds"] = time.time() - t0
 
     # ---- clusters -------------------------------------------------------
 
@@ -617,7 +621,7 @@ class Router:
 
     # ---- claims -----------------------------------------------------------
 
-    def _claim(self, path: _Path) -> None:
+    def _claim(self, path: _Path, out_of_order: bool = False) -> None:
         """Make a path's copper an obstacle (and remember what it claimed)."""
         grid, p, net = self.grid, self.p, self.p.nets[path.conn.net]
         rp = path.path
@@ -644,6 +648,7 @@ class Router:
             path.claims[key] = cells
             path.boxes[key] = boxes[grow]
             routed = self.routed[key]
+            fixed_map = self.fixed[key] if out_of_order else None
             spans, loose = parts[grow]
             todo = loose
             if spans:
@@ -657,7 +662,7 @@ class Router:
                             owners[a:b] = array("i", [code]) * n
                             routed[a:b] = array("i", [pid]) * n
                             continue
-                        if first == code or first == BLOCKED:
+                        if not out_of_order and (first == code or first == BLOCKED):
                             continue                       # nothing would change
                     todo.extend(range(a, b))
             for idx in todo:
@@ -674,6 +679,9 @@ class Router:
                     owners[idx] = BLOCKED
                     if not routed[idx]:
                         routed[idx] = path.pid
+                if out_of_order and fixed_map[idx] != BLOCKED and fixed_map[idx] != net.code \
+                        and (not routed[idx] or path.pid < routed[idx]):
+                    routed[idx] = path.pid
         r_hole = rp.via_drill // 2 + p.hole_to_hole + p.max_via_drill // 2
         for x, y in rp.vias:
             path.via_cells += grid.disc_cells(0, x, y, r_hole)
@@ -852,7 +860,7 @@ class Router:
             if soft:
                 kwargs["neck_routed"] = self.routed.get(neck_key)
                 kwargs["neck_fixed"] = self.fixed.get(neck_key)
-        cells = astar.route(self.grid, owners, via_blocks(self.p, net.code), net.code, sources, goals, b_anchors,
+        cells = astar.route(self.grid, owners, via_blocks(self.p, net.code), net.code, sources, goals, (),
                            self.horizontal, via_cost, allow_vias, via_reach, cap,
                            self.opts.turn_cost, cancelled, routable=routable, via_guard=self.p.via_guard, lane_guard=self.p.lane_guard,
                            history=self.history, layer_extra=self._layer_extra(net.code),
@@ -1017,7 +1025,7 @@ class Router:
         net = self.p.nets[conn.net]
         width = conn.width or net.rules.width
         reach = max(0, int(math.ceil((net.rules.via_diameter - width) / 2 / grid.pitch))) + 1
-        spots = list(cells)
+        via_spots: List[int] = []
         for k in range(1, len(cells)):
             if cells[k] // grid.plane != cells[k - 1] // grid.plane:
                 _, cx, cy = grid.unpack(cells[k])
@@ -1025,19 +1033,20 @@ class Router:
                     for dy in range(-reach, reach + 1):
                         if dx * dx + dy * dy <= reach * reach and grid.inside(cx + dx, cy + dy):
                             for layer in range(grid.layers):
-                                spots.append(grid.index(layer, cx + dx, cy + dy))
+                                via_spots.append(grid.index(layer, cx + dx, cy + dy))
         # near a fine-pitch pin the search judged cells by the neck-width map:
         # who claimed them there is in that map's routed record
         region = self._neck_region(conn)
         neck_routed = self.routed.get((conn.neck, net.rules.clearance)) if region else None
         out: Set[int] = set()
-        for idx in spots:
-            pids = [routed[idx]]
-            if neck_routed is not None and idx in region:
-                pids.append(neck_routed[idx])
-            for pid in pids:
-                if pid and pid in self.paths and self.paths[pid].conn.net != conn.net:
-                    out.add(pid)
+        for idx in via_spots:
+            pid = routed[idx]
+            if pid and pid in self.paths and self.paths[pid].conn.net != conn.net and self._rippable(pid, conn):
+                out.add(pid)
+        for idx in cells:
+            pid = (neck_routed if neck_routed is not None and idx in region else routed)[idx]
+            if pid and pid in self.paths and self.paths[pid].conn.net != conn.net and self._rippable(pid, conn):
+                out.add(pid)
         return out
 
     def _remember_conflict(self, conn: Connection, cells: List[int], blockers: Set[int]) -> None:
@@ -1049,9 +1058,14 @@ class Router:
         net = self.p.nets[conn.net]
         width = conn.width or net.rules.width
         reach = max(0, int(math.ceil((net.rules.via_diameter - width) / 2 / grid.pitch))) + 1
+        region = self._neck_region(conn)
+        neck_routed = self.routed.get((conn.neck, net.rules.clearance)) if region else None
         if self.history is None:
             self.history = array("i", [0]) * grid.size
-        hit: Set[int] = {idx for idx in cells if routed[idx] in blockers}
+        hit: Set[int] = {
+            idx for idx in cells
+            if (neck_routed if neck_routed is not None and idx in region else routed)[idx] in blockers
+        }
         for k in range(1, len(cells)):
             if cells[k] // grid.plane == cells[k - 1] // grid.plane:
                 continue
@@ -1161,15 +1175,25 @@ class Router:
             for c in cells[1:]:
                 w_here = conn.neck if c in region else width
                 if w_here != run_w:
-                    segs, vs = _simplify(self.grid, run + [c])
-                    segments += [sg + (run_w,) for sg in segs]
-                    vias += vs
-                    run, run_w = [c], w_here
+                    if w_here == conn.neck:
+                        # Keep full-width copper strictly outside the neck region
+                        # so the segment cap matches what A* checked.
+                        if len(run) >= 2:
+                            segs, vs = _simplify(self.grid, run)
+                            segments += [sg + (run_w,) for sg in segs]
+                            vias += vs
+                        run, run_w = [run[-1], c], w_here
+                    else:
+                        segs, vs = _simplify(self.grid, run + [c])
+                        segments += [sg + (run_w,) for sg in segs]
+                        vias += vs
+                        run, run_w = [c], w_here
                 else:
                     run.append(c)
-            segs, vs = _simplify(self.grid, run)
-            segments += [sg + (run_w,) for sg in segs]
-            vias += vs
+            if len(run) >= 2:
+                segs, vs = _simplify(self.grid, run)
+                segments += [sg + (run_w,) for sg in segs]
+                vias += vs
         else:
             segments, vias = _simplify(self.grid, cells)
         segments = _with_pad_entries(self.grid, net, cells, segments)
@@ -1309,7 +1333,8 @@ class Router:
                 return True
         return False
 
-    def _undo_rip(self, before: Dict[int, _Path], marks: Tuple[int, int, int], on_path, on_remove) -> None:
+    def _undo_rip(self, before: Dict[int, _Path], marks: Tuple[int, int, int], on_path, on_remove,
+                  before_rips: Optional[Dict[Tuple[int, int, int], int]] = None) -> None:
         """Back to the paths of `before`: a rip-up attempt that cost more
         connections than it won. The paths it added come off, the ones it
         ripped go back where they were (their room is free again)."""
@@ -1322,7 +1347,7 @@ class Router:
         for path in back:
             path.claims, path.via_cells, path.boxes = {}, [], {}
             self.paths[path.pid] = path
-            self._claim(path)
+            self._claim(path, out_of_order=True)
             if path.existing:
                 self.revived.append(path)        # its board items were removed: it is drawn again
             if on_path:
@@ -1332,6 +1357,8 @@ class Router:
         del self.ripped_existing[n_existing:]
         for code in {path.conn.net for path in new + back}:
             self._rebuild_union(code)
+        if before_rips is not None:
+            self.rips = dict(before_rips)
 
     # ---- differential pairs ----------------------------------------------
 
@@ -1568,7 +1595,7 @@ class Router:
                 if ca2.a == ca2.b or cb2.a == cb2.b:
                     continue
                 tried += 1
-                if self._try_pair_once(ca2, cb2, via_cost, cap, on_path, cancelled):
+                if self._try_pair_once(ca2, cb2, via_cost, cap, on_path, cancelled, orig_pair=(ca, cb)):
                     return True
                 why = why or self._pair_why
                 # "blocked": these pins' entries hit other copper; the
@@ -1721,7 +1748,8 @@ class Router:
             cache[reach] = got
         return got
 
-    def _try_pair_once(self, ca: Connection, cb: Connection, via_cost: int, cap: int, on_path, cancelled) -> bool:
+    def _try_pair_once(self, ca: Connection, cb: Connection, via_cost: int, cap: int, on_path, cancelled,
+                       orig_pair: Optional[Tuple[Connection, Connection]] = None) -> bool:
         """Route two connections of a differential pair as one coupled track:
         a centreline as wide as both tracks and their gap is searched, then
         split into the two tracks offset to either side, each joined to its
@@ -1823,7 +1851,6 @@ class Router:
         kmin = min(out_rows) if out_rows else min(k for k, _ in g_list)
         g_cells = {c for k, c in g_list if kmin <= k <= kmin + 2}
         s_cells = set(s_costs)
-        anchors = [grid.unpack(c)[1:] for c in list(g_cells)[:1]]
         reach = int(math.ceil(d / grid.pitch))
         guard = self._pair_guard(self._wide_lane_guard(reach), reach)
         # A coupled run may change layers: the two lines flare apart to a via
@@ -1935,7 +1962,7 @@ class Router:
             are the other way round there): the station is chosen first and
             the search aims at it on another layer."""
             pair_via_cost = via_cost * factor
-            goals_, anchors_, tail = g_cells, anchors, None
+            goals_, tail = g_cells, None
             if about:
                 st = station()
                 if st is None:
@@ -1945,7 +1972,6 @@ class Router:
                     return False
                 sx, sy, scx, scy, gx_, gy_, acx, acy, layers = st
                 goals_ = {grid.index(l_, acx, acy) for l_ in layers}
-                anchors_ = [(acx, acy)]
                 tail = ((grid.nm_x(acx), grid.nm_y(acy)), (int(sx), int(sy)), (gx_, gy_))
             # with layer changes the search has every layer to look through
             pair_cap = cap * (3 if allow else 1)
@@ -1996,13 +2022,19 @@ class Router:
                     mid += [(lay, a[0], a[1], b[0], b[1], w) for a, b in zip(pts, pts[1:])]
                 return heads[0] + [vs[0]], [vs[-1]] + heads[-1], mid, vs
 
-            cells = astar.route(grid, owners, via_blocks(p, ca.net, cb.net), ca.net, s_cells, goals_, anchors_,
+            pair_via_spacing = (
+                max(int(math.ceil(PAIR_VIA_STRETCH_NM + 2 * flare)), na.rules.via_drill + p.hole_to_hole + p.safety)
+                if allow else 0
+            )
+            cells = astar.route(grid, owners, via_blocks(p, ca.net, cb.net), ca.net, s_cells, goals_, (),
                                 self.horizontal, pair_via_cost, allow, via_reach, pair_cap, self.opts.turn_cost, cancelled,
                                 also_ok=cb.net, source_costs=s_costs, routable=self.routable, via_guard=p.via_guard,
                                 lane_guard=guard, via_lead=int(math.ceil(lead_nm / grid.pitch)),
-                                lead_from=lead_from, layer_extra=self._layer_extra(ca.net))
-            self._record_search(ca)
-            self._record_search(cb)
+                                lead_from=lead_from, layer_extra=self._layer_extra(ca.net),
+                                min_via_spacing=pair_via_spacing)
+            orig_ca, orig_cb = orig_pair or (ca, cb)
+            self._record_search(orig_ca)
+            self._record_search(orig_cb)
             if not cells or len(cells) < 2:
                 if _DEBUG:
                     print(f"[pair-path] {na.name} vias {allow}: no path after {astar.LAST['expansions']} expansions"
@@ -2655,6 +2687,9 @@ class Router:
                     self._pair_fail(na.name, 'blocked', 'entries would run into other copper')
                 else:
                     self._pair_fail(na.name, 'pinch', 'halves would pinch: routed separately')
+                for c in (orig_ca, orig_cb):
+                    self.rejected_candidates.setdefault((c.net, min(c.a, c.b), max(c.a, c.b)),
+                                                        f"coupled_pair_{self._pair_why}")
                 return False
             if len(pieces) > 1:
                 self.pair_vias = getattr(self, "pair_vias", 0) + len(pieces) - 1
@@ -2886,8 +2921,7 @@ class Router:
             if not goals:
                 continue
             self._tie_wired = stage == 0
-            anchors = [grid.unpack(g)[1:] for g in list(goals)[:8]]
-            cells = astar.route(grid, owners, via_blocks(p, code), code, {cell}, goals, anchors, self.horizontal,
+            cells = astar.route(grid, owners, via_blocks(p, code), code, {cell}, goals, (), self.horizontal,
                                 self.opts.via_cost, False, 0, self.opts.max_expansions // 4, self.opts.turn_cost,
                                 cancelled, routable=self.routable, via_guard=p.via_guard, lane_guard=p.lane_guard)
             if cells and len(cells) >= 2:
@@ -3245,8 +3279,11 @@ class Router:
                 if stop():
                     failed.extend(c for c in (ca, cb) if self._find(c.net, c.a) != self._find(c.net, c.b))
                     continue
+                report(f"{self.p.nets[ca.net].name}/{self.p.nets[cb.net].name}", "searching pair ")
                 if self._try_pair(ca, cb, opts.via_cost, opts.max_expansions, on_path, budget(PAIR_BUDGET)):
                     self.pairs_routed += 1
+                elif stop():
+                    failed.extend(c for c in (ca, cb) if self._find(c.net, c.a) != self._find(c.net, c.b))
                 else:
                     self._route_exception(ca, cb, opts.via_cost, opts.max_expansions, on_path, budget(PAIR_BUDGET), failed)
                 report(self.p.nets[ca.net].name)
@@ -3272,6 +3309,7 @@ class Router:
                 # single-ended at once: deferred, it finds the room taken
                 allow = self._allow_swap
                 self._allow_swap = allow or ca.estimate * self.grid.pitch >= early
+                report(f"{self.p.nets[ca.net].name}/{self.p.nets[cb.net].name}", "searching pair ")
                 try:
                     ok = self._try_pair(ca, cb, opts.via_cost, opts.max_expansions, on_path, budget(PAIR_BUDGET))
                 finally:
@@ -3286,12 +3324,19 @@ class Router:
                              or (opts.pair_loose_ends and self._pair_why == "blocked")):
                     deferred.append((ca, cb))
                     done += 2
+                    report(self.p.nets[ca.net].name, "deferred pair ")
+                    continue
+                if stop():
+                    failed.extend(c for c in (ca, cb) if self._find(c.net, c.a) != self._find(c.net, c.b))
+                    done += 2
+                    report(self.p.nets[ca.net].name)
                     continue
                 # an exception: coupling impossible or unnecessary, connect each line directly
                 self._route_exception(ca, cb, opts.via_cost, opts.max_expansions, on_path, budget(PAIR_BUDGET), failed)
                 done += 2
                 report(self.p.nets[ca.net].name)
                 continue
+            report(self.p.nets[conn.net].name, "searching ")
             if not self._try(conn, opts.via_cost, opts.max_expansions, on_path, budget()):
                 failed.append(conn)
             done += 1
@@ -3316,6 +3361,7 @@ class Router:
                     continue
                 attempt = budget(2)
                 cells = self._search(conn, opts.via_cost, opts.max_expansions * 2, True, attempt)
+                blockers = sorted(self._blockers(conn, cells)) if cells else []
                 if not cells and self.restore_possible and not stop():
                     # walled in by the plane nets' pad vias (a decoupling via in
                     # the only corridor): a designer moves the via, so may the
@@ -3323,6 +3369,8 @@ class Router:
                     self._rip_planes = True
                     try:
                         cells = self._search(conn, opts.via_cost, opts.max_expansions * 2, True, attempt)
+                        # (named while plane vias count as movable, as they did for this search)
+                        blockers = sorted(self._blockers(conn, cells)) if cells else []
                     finally:
                         self._rip_planes = False
                 if not cells:
@@ -3331,7 +3379,6 @@ class Router:
                               f"(expansions {astar.LAST['expansions']}, capped {astar.LAST['capped']})", flush=True)
                     still.append(conn)
                     continue
-                blockers = sorted(self._blockers(conn, cells))
                 if _DEBUG:
                     names = [f"{self.p.nets[self.paths[b].conn.net].name}{'*' if self.paths[b].existing else ''}"
                              for b in blockers]
@@ -3341,6 +3388,7 @@ class Router:
                     continue
                 self._remember_conflict(conn, cells, set(blockers))
                 before = dict(self.paths)
+                rips_before = dict(self.rips)
                 marks = (len(self.restore), len(self.ripped_existing), self.shoved)
                 ripped = self._rip(blockers, on_remove)
                 sizes = {c.net: len(self.p.nets[c.net].clusters) for c in [conn] + ripped}
@@ -3362,7 +3410,7 @@ class Router:
                     # reshuffle that costs nothing stays, it may make room).
                     # Scoped repair may not exchange its target for a broken
                     # existing net outside the requested connection set.
-                    self._undo_rip(before, marks, on_path, on_remove)
+                    self._undo_rip(before, marks, on_path, on_remove, before_rips=rips_before)
                     self.undone += 1
                     self.rejected_candidates[(conn.net, min(conn.a, conn.b), max(conn.a, conn.b))] = (
                         "fixed_copper_contacts_would_be_lost" if fixed_loss else
@@ -3629,7 +3677,7 @@ class Router:
             if not self._fits(path):
                 continue
             self.paths[path.pid] = path
-            self._claim(path)
+            self._claim(path, out_of_order=True)
             for a, b in path.joins:
                 if a != b:
                     self.parent[code][self._find(code, a)] = self._find(code, b)
@@ -3642,7 +3690,9 @@ class Router:
             result.failed_detail = [self._why_failed(c, "cancelled" if result.cancelled else "wall_time_limit" if result.wall_capped else
                                                "job_time_limit" if result.timed_out else None) for c in result.failed]
         new_paths = [self.paths[pid] for pid in sorted(self.paths) if not self.paths[pid].existing]
-        revived = {path.pid: path.path for path in self.revived if self.paths.get(path.pid) is path}
+        restored_pids = {rp.pid for rp in restored}
+        revived = {path.pid: path.path for path in self.revived
+                   if self.paths.get(path.pid) is path and path.pid not in restored_pids}
         result.paths = [path.path for path in new_paths] + fanout_paths + stitch_paths + restored + list(revived.values())
         result.paired_pids = {pid for pid, path in self.paths.items() if path.paired}
         result.stitched = len(stitch_paths)

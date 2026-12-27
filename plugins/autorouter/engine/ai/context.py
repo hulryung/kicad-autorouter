@@ -1,5 +1,5 @@
 """The board as the model sees it: a compact JSON description."""
-from ..compat import connected_items
+from ..compat import connected_items, is_pour
 
 import json
 import math
@@ -223,7 +223,7 @@ def board_context(board, options: dict, last_run: Optional[dict], workdir: Path,
         (vias_by_net if t.GetClass() == "PCB_VIA" else tracks_by_net)[t.GetNetCode()] += 1
     zones_by_net: Dict[int, List[str]] = {}
     for z in board.Zones():
-        if not z.GetIsRuleArea() and z.GetNetCode() > 0:
+        if is_pour(z) and z.GetNetCode() > 0:
             zones_by_net.setdefault(z.GetNetCode(), []).extend(
                 board.GetLayerName(l) for l in z.GetLayerSet().CuStack())
     conn = board.GetConnectivity()

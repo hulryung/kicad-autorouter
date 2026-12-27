@@ -115,7 +115,7 @@ def route_kelvin(board, source_pad, join_pad, output_directory, *, options=None,
     """
     import pcbnew
     from .ai import board_copy,context
-    from .compat import connected_items
+    from .compat import connected_items, is_pour
     from .native import extract,pipeline
     from .native.problem import NativeOptions,SCOPE_SELECTION
     tell=status or (lambda message: None)
@@ -125,7 +125,7 @@ def route_kelvin(board, source_pad, join_pad, output_directory, *, options=None,
     source,target=_pad(board,source_pad),_pad(board,join_pad)
     code=source.GetNetCode()
     if code<=0 or target.GetNetCode()!=code:raise ValueError('source and join pads must share an assigned net')
-    if any(z.GetNetCode()==code and not z.GetIsRuleArea() for z in board.Zones()):
+    if any(z.GetNetCode()==code and is_pour(z) for z in board.Zones()):
         raise ValueError('Kelvin routing of a net with copper zones is not supported')
     board.BuildConnectivity()
     sense_ids={source.m_Uuid.AsString()}|{i.m_Uuid.AsString() for i in connected_items(board.GetConnectivity(),source)}

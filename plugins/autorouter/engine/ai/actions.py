@@ -153,8 +153,11 @@ def validate(reply: dict) -> List[str]:
             problems.append(f"action {i}: {t} needs x_mm and y_mm")
         if t == "set_layer_near" and not act.get("to_layer"):
             problems.append(f"action {i}: set_layer_near needs to_layer")
-        if t == "set_track_width" and not act.get("width_mm"):
-            problems.append(f"action {i}: set_track_width needs width_mm")
+        if t == "set_track_width" and (
+            not act.get("width_mm")
+            or (not act.get("net") and (act.get("x_mm") is None or act.get("y_mm") is None))
+        ):
+            problems.append(f"action {i}: set_track_width needs width_mm and net or x_mm/y_mm")
     return problems
 
 
@@ -227,15 +230,15 @@ class BoardActions:
                             self._graveyard.append(item)
                         except Exception:
                             pass
-                    try:
-                        self.board.BuildConnectivity()
-                    except Exception:
-                        pass
                     for undo in reversed(self._undo):
                         try:
                             undo()
                         except Exception:
                             pass
+                    try:
+                        self.board.BuildConnectivity()
+                    except Exception:
+                        pass
                     result.ok = False
                     result.detail += (f" -> ROLLED BACK: DRC violations {before.get('violations')} -> "
                                       f"{after.get('violations')}")

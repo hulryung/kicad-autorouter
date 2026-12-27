@@ -33,7 +33,10 @@ def _svg_to_png(svg: Path, png: Path, size: int) -> bool:
                         rb'\1<rect x="0" y="0" width="100%" height="100%" fill="#202024"/>',
                         svg.read_bytes(), count=1)
         drawing = wx.svg.SVGimage.CreateFromBytes(source)
-        scale = size / max(drawing.width, drawing.height)
+        span = max(drawing.width, drawing.height)
+        if span <= 0:
+            raise ValueError("Empty SVG")
+        scale = size / span
         width = max(1, round(drawing.width * scale))
         height = max(1, round(drawing.height * scale))
         pixels = drawing.Rasterize(scale=scale, width=width, height=height)

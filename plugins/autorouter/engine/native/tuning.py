@@ -20,6 +20,7 @@ CHAMFER_LOSS = 8 - 4 * math.sqrt(2)          # per bump: 2A - CHAMFER_LOSS * c i
 FILLET_LOSS = 8 - 2 * math.pi                # the same with each corner an arc of radius c
 MIN_FILLET = 20_000                          # smaller corners stay chamfered (an arc would be degenerate)
 ROUNDED = True                               # module default; tune(rounded=...) sets it per run
+_REMOVED: list = []                           # detached items when callers omit removed_sink
 
 
 @dataclass
@@ -186,6 +187,7 @@ class _Room:
         # laid at the net-class clearance next to an HV net sat 0.37 mm from
         # it under a 0.6 mm rule
         self.rules = None
+        self._net_clearances: Dict[int, int] = {}
         self._rule_items: Dict[Tuple[int, str, str], object] = {}
         try:
             from . import dru
@@ -238,9 +240,9 @@ class _Room:
             got = self._rule_items[key] = self.rules.normalise(got)
         return got
 
-    def _rule_clearance(self, code: int, item, net: int) -> int:
+    def _rule_clearance(self, code: int, item, net: int, lid: Optional[int] = None) -> int:
         """The custom-rule clearance between a track of net `code` and the
-        board item (strictest over the layers; 0 without rules)."""
+        board item on layer `lid` (None: strictest over the layers; 0 without rules)."""
         if self.rules is None:
             return 0
         try:
@@ -251,7 +253,13 @@ class _Room:
                 kind = "Pad"
                 fp = item.GetParentFootprint()
                 ref = str(fp.GetReference()) if fp is not None else ""
-            return int(self.rules.between(self._rule_item(code), self._rule_item(net, ref, kind)))
+            layer_name = None
+            if lid is not None:
+                try:
+                    layer_name = str(pcbnew.BOARD.GetStandardLayerName(lid))
+                except Exception:
+                    layer_name = str(self.board.GetLayerName(lid))
+            return int(self.rules.between(self._rule_item(code), self._rule_item(net, ref, kind), layer_name))
         except Exception:
             return 0
 
@@ -262,8 +270,46 @@ class _Room:
     def remember(self, item):
         self._add(item, [item.GetLayer()])
 
-    def clear(self, lid: int, pts: List[Tuple[int, int]], width: int, code: int, clr: int, skip=()) -> bool:
-        """Is the polyline pts (width wide) clear of everything at clr?"""
+    def net_clearance(self, code: int) -> int:
+        """The net class clearance. (GetOwnClearance reads 0 on a board that
+        has no DRC engine yet, as in a headless run.)"""
+        got = self._net_clearances.get(code)
+        if got is None:
+            got = 0
+            net = self.board.FindNet(code) if code > 0 else None
+            if net is not None:
+                try:
+                    settings = self.board.GetDesignSettings().m_NetSettings
+                    got = int(settings.GetEffectiveNetClass(net.GetNetname()).GetClearance())
+                except Exception:
+                    pass
+            self._net_clearances[code] = got
+        return got
+
+    def own_items(self, lid: int, code: int) -> list:
+        """The net's own copper on a layer (for clear's skip)."""
+        return [item for _, item, net, _ in self.items.get(lid, []) if net == code]
+
+    @staticmethod
+    def _gap(shape, tracks, limit: int) -> int:
+        """The smallest gap between a shape and these tracks, up to limit."""
+        old = [pcbnew.SHAPE_SEGMENT(t.GetStart(), t.GetEnd(), t.GetWidth()) for t in tracks]
+        old = [s for s in old if shape.Collide(s, limit)]
+        lo, hi = 0, limit
+        while old and lo < hi:
+            mid = (lo + hi + 1) // 2
+            if any(shape.Collide(s, mid) for s in old):
+                hi = mid - 1
+            else:
+                lo = mid
+        return lo if old else limit
+
+    def clear(self, lid: int, pts: List[Tuple[int, int]], width: int, code: int, clr: int, skip=(),
+              slack: int = 0, before=()) -> bool:
+        """Is the polyline pts (width wide) clear of everything at clr (less
+        slack: copper laid at exactly the clearance passes)? `before`: the
+        tracks it replaces. Where those are already closer to an item (a
+        coupled pair's partner at a narrow gap), coming no closer is enough."""
         segs = [pcbnew.SHAPE_SEGMENT(pcbnew.VECTOR2I(*pts[i]), pcbnew.VECTOR2I(*pts[i + 1]), width)
                 for i in range(len(pts) - 1)]
         xs = [p[0] for p in pts]
@@ -299,7 +345,10 @@ class _Room:
                     need = max(clr, int(item.GetOwnClearance(lid)))
                 except Exception:
                     pass
-                need = max(need, self._rule_clearance(code, item, net))
+                need = max(need, self.net_clearance(net), self._rule_clearance(code, item, net, lid))
+            need = max(0, need - slack)
+            if before and net != code:
+                need = self._gap(shape, before, need)
             for s in segs:
                 try:
                     if shape.Collide(s, need):
@@ -334,6 +383,24 @@ def _bump(ax, ay, ux, uy, nx, ny, x0: float, p: float, a: float, c: float) -> Li
             k = c / math.hypot(q0 - cx, q1 - cy)
             out.append(pt(cx + (q0 - cx) * k, cy + (q1 - cy) * k))
         out.append(pt(e0, e1))
+    return out
+
+
+def _tangents(pts: List[Tuple[int, int]], c: float) -> List[Tuple[int, int]]:
+    """A rounded bump's outline from outside its fillets of radius c: each
+    (start, middle, end) becomes start, the two points where the tangent at
+    the middle meets those at the ends, end. Nothing is added where the bump
+    leaves the run: that tangent is the run's own line."""
+    k = math.tan(math.pi / 8)
+    out = []
+    for i in range(0, len(pts), 3):
+        (sx, sy), (px, py), (ex, ey) = pts[i:i + 3]
+        # the square corner: from the chord's middle through the arc's, c / sqrt(2) out
+        mx, my = (sx + ex) / 2, (sy + ey) / 2
+        d = math.hypot(px - mx, py - my) or 1.0
+        qx, qy = mx + (px - mx) / d * c / math.sqrt(2), my + (py - my) / d * c / math.sqrt(2)
+        out += [(sx, sy), (int(round(sx + (qx - sx) * k)), int(round(sy + (qy - sy) * k))),
+                (int(round(ex + (qx - ex) * k)), int(round(ey + (qy - ey) * k))), (ex, ey)]
     return out
 
 
@@ -509,20 +576,28 @@ def _slots(room: _Room, track, p: float, amin: float, amax_cap: float, clr: int,
     x0 = margin + p / 4
     lid = track.GetLayer()
     code = track.GetNetCode()
+
+    def fits(a: float, nx: float, ny: float) -> bool:
+        c = _extra(a, p)[1]
+        pts = _bump(ax, ay, ux, uy, nx, ny, x0, p, a, c)
+        skip = tuple(track.members)
+        # a fillet drawn as an arc lies between its two chords (pts) and the
+        # tangents at its ends and middle: clear of both, it is clear (their
+        # points are rounded: 2 nm)
+        return room.clear(lid, pts, w, code, clr, skip=skip) and (
+            not _rounded(c) or room.clear(lid, _tangents(pts, c), w, code, clr, skip=skip, slack=2))
     k = 0
     while x0 + p + p / 4 <= length - margin:
         for side in (1, -1):
             nx, ny = -uy * side, ux * side
             lo, hi = 0.0, amax_cap
             # the tallest amplitude whose bump is clear (bisection, 6 steps)
-            if not room.clear(lid, _bump(ax, ay, ux, uy, nx, ny, x0, p, amin, _extra(amin, p)[1]), w, code, clr,
-                              skip=tuple(track.members)):
+            if not fits(amin, nx, ny):
                 continue
             lo = amin
             for _ in range(6):
                 mid = (lo + hi) / 2
-                if room.clear(lid, _bump(ax, ay, ux, uy, nx, ny, x0, p, mid, _extra(mid, p)[1]), w, code, clr,
-                              skip=tuple(track.members)):
+                if fits(mid, nx, ny):
                     lo = mid
                 else:
                     hi = mid
@@ -947,10 +1022,10 @@ def tune(board, groups: List[dict], status: Optional[Callable[[str], None]] = No
                                         "rounded": rounded})
             report.added += new
             report.removed += len(removed)
-            if removed_sink is not None:
-                for item in removed:
-                    item.thisown = 0
-                    removed_sink.append(item)
+            sink = removed_sink if removed_sink is not None else _REMOVED
+            for item in removed:
+                item.thisown = 0
+                sink.append(item)
         after = track_lengths(board, set(codes))
         vals_b = [before[c] for c in routed]
         vals_a = [after.get(c, 0) for c in routed]

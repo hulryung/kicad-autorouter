@@ -311,6 +311,8 @@ def apply_to_options(options, cfg: SiConfig, si_plan: Optional[SiPlan]):
     rules = fab.get(cfg.fab)
     o.pth_hole_clearance_mm = rules.pth_hole_clearance if rules else 0.0
     o.tune_rounded = cfg.rounded
+    o.tune_lengths = cfg.tune_lengths
+    o.pair_skew_tolerance_mm = cfg.pair_skew_mm
     o.pair_min_span_mm = cfg.pair_min_span_mm
     o.pair_uncoupled_max_mm = cfg.pair_uncoupled_max_mm
     return o
@@ -398,12 +400,12 @@ def drc_rules(board, cfg: SiConfig, si_plan: SiPlan, lengths: Optional[Dict[str,
             tol = max(5_000, w // 20)
             out.append(f'(rule "{zc.name} width {lname}"\n  (layer "{lname}")\n'
                        f"  (condition \"A.NetClass == '{zc.name}'\")\n"
-                       f"  (constraint track_width (min {_mm(w - tol)}) (opt {_mm(w)}) (max {_mm(w + tol)})))")
+                       f"  (constraint track_width (min {_mm(max(0, w - tol))}) (opt {_mm(w)}) (max {_mm(w + tol)})))")
             if z["diff"]:
                 g = z["gaps"][lid]
                 out.append(f'(rule "{zc.name} pair gap {lname}"\n  (layer "{lname}")\n'
                            f"  (condition \"A.NetClass == '{zc.name}' && A.inDiffPair('*')\")\n"
-                           f"  (constraint diff_pair_gap (min {_mm(g - tol)}) (opt {_mm(g)}) (max {_mm(g + 3 * tol)}))\n"
+                           f"  (constraint diff_pair_gap (min {_mm(max(0, g - tol))}) (opt {_mm(g)}) (max {_mm(g + 3 * tol)}))\n"
                            f"  (constraint diff_pair_uncoupled (max {_mm(int(cfg.pair_uncoupled_max_mm * MM))})))")
         if zc.diff_ohm and zc.skew_mm > 0:
             out.append(f'(rule "{zc.name} skew"\n'
@@ -417,7 +419,7 @@ def drc_rules(board, cfg: SiConfig, si_plan: SiPlan, lengths: Optional[Dict[str,
             continue
         tol = g["tolerance"]
         out.append(f'(rule "length {g["name"]}"\n  (condition "{_net_condition(g["nets"])}")\n'
-                   f"  (constraint length (min {_mm(target - tol)}) (opt {_mm(target)}) (max {_mm(target + tol)})))")
+                   f"  (constraint length (min {_mm(max(0, target - tol))}) (opt {_mm(target)}) (max {_mm(target + tol)})))")
     # pairs the router connected directly (coupling impossible or unnecessary):
     # later rules win in KiCad, so these lift the coupling limit for them, and
     # the skew limit too where coupling was not needed at all
@@ -441,7 +443,7 @@ def write_drc_rules(board, text: str) -> Optional[Path]:
         return None
     p = Path(name).with_suffix(".kicad_dru")
     old = p.read_text(encoding="utf-8") if p.exists() else ""
-    if BEGIN in old and END in old:
+    if BEGIN in old and END in old.split(BEGIN, 1)[1]:
         head, rest = old.split(BEGIN, 1)
         tail = rest.split(END, 1)[1].lstrip("\n")
         new = head + text + tail

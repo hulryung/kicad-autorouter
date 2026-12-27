@@ -34,14 +34,14 @@ def placeholder_sexpr(board, spec: dict, uid: str) -> str:
     (KiCad drops tuning patterns without members when it loads a file)."""
     layer, x1, y1, x2, y2, width = spec["base"]
     return (f'\t(segment\n\t\t(start {_mm(x1)} {_mm(y1)})\n\t\t(end {_mm(x2)} {_mm(y2)})\n'
-            f'\t\t(width {_mm(width)})\n\t\t(layer "{board.GetLayerName(layer)}")\n\t\t(net 0)\n'
+            f'\t\t(width {_mm(width)})\n\t\t(layer "{pcbnew.BOARD.GetStandardLayerName(layer)}")\n\t\t(net 0)\n'
             f'\t\t(uuid "{uid}")\n\t)\n')
 
 
 def pattern_sexpr(board, spec: dict, uid: str, member: str = "") -> str:
     """One tuning pattern (single track mode) as KiCad writes it."""
     layer, x1, y1, x2, y2, width = spec["base"]
-    lname = board.GetLayerName(layer)
+    lname = pcbnew.BOARD.GetStandardLayerName(layer)  # not the user's own name: KiCad aborts on it here
     target, tol = spec["target"], spec["tolerance"]
     status = "tuned" if abs(spec.get("length", target) - target) <= tol else (
         "too_short" if spec.get("length", target) < target else "too_long")

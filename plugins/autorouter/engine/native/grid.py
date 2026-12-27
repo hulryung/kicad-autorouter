@@ -94,6 +94,28 @@ class SpanCells(list):
         return out
 
 
+class OffsetCells:
+    """Zero-copy view of SpanCells / FrozenCells shifted to another layer (+delta)."""
+
+    def __init__(self, cells, delta: int):
+        spans = getattr(cells, "spans", None)
+        self.spans = [(a + delta, b + delta) for a, b in spans] if spans is not None else None
+        self._cells = cells
+        self._delta = delta
+
+    def __len__(self) -> int:
+        return len(self._cells)
+
+    def __iter__(self):
+        if self.spans is not None:
+            for a, b in self.spans:
+                yield from range(a, b)
+        else:
+            d = self._delta
+            for idx in self._cells:
+                yield idx + d
+
+
 _ZEROS = array("i")
 
 

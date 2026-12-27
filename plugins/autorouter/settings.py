@@ -4,7 +4,6 @@ import os
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
 
 from .engine.options import RouteOptions
 from .engine.paths import data_dir
@@ -51,6 +50,8 @@ class Settings:
                                              prefix=".settings-", delete=False) as stream:
                 temp = Path(stream.name)
                 stream.write(json.dumps(payload, indent=2))
+                stream.flush()
+                os.fsync(stream.fileno())
             os.replace(temp, path)
         finally:
             if temp is not None:

@@ -62,12 +62,16 @@ def _sexpr(text: str):
         if tok == "(":
             stack.append([])
         elif tok == ")":
+            if len(stack) <= 1:
+                raise Unsupported("unbalanced ')'")
             done = stack.pop()
             stack[-1].append(done)
         elif tok.startswith('"'):
-            stack[-1].append(tok[1:-1].replace('\\"', '"'))
+            stack[-1].append(re.sub(r'\\(["\\])', r'\1', tok[1:-1]))
         else:
             stack[-1].append(tok)
+    if len(stack) != 1:
+        raise Unsupported("unclosed '('")
     return stack[0]
 
 
@@ -152,7 +156,7 @@ def compile_condition(expr: str, uses: Optional[dict] = None):
     def operand():
         t = take()
         if t.startswith("'"):
-            s = t[1:-1]
+            s = re.sub(r'\\(.)', r'\1', t[1:-1])
             return lambda a, b: s
         if t[:2] in ("A.", "B.") and len(t) > 2:
             side, name = t[0], t[2:]
@@ -163,7 +167,7 @@ def compile_condition(expr: str, uses: Optional[dict] = None):
                     a_tok = take()
                     if not a_tok.startswith("'"):
                         raise Unsupported(f"argument {a_tok}")
-                    arg = a_tok[1:-1]
+                    arg = re.sub(r'\\(.)', r'\1', a_tok[1:-1])
                 take(")")
                 _call(Item(), name, arg)            # unknown functions fail now, not per pair
                 if name in ("memberOfFootprint", "intersectsCourtyard", "insideCourtyard"):
@@ -285,7 +289,11 @@ class ClearanceRules:
     def parse(cls, text: str, class_clearance: Dict[str, int], floor: int = 0) -> "ClearanceRules":
         rules, skipped = [], []
         uses = {"refs": set(), "kind": False}
-        for node in _sexpr(text):
+        try:
+            nodes = _sexpr(text)
+        except Unsupported as e:
+            return cls([], class_clearance, floor, [str(e)], uses)
+        for node in nodes:
             if not isinstance(node, list) or not node or node[0] != "rule":
                 continue
             name = node[1] if len(node) > 1 and isinstance(node[1], str) else "?"

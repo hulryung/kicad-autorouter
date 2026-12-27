@@ -20,6 +20,8 @@ import json
 from collections import Counter, defaultdict
 from typing import Dict, List, Optional
 
+from .compat import is_pour
+
 MM = 1_000_000
 PLANE_SHARE = 0.05        # an inner layer with less than this share of the track length is a plane layer
 MIN_CLASS_MM = 20.0       # a class drawn shorter than this tells nothing about its width
@@ -61,7 +63,7 @@ def learn(board) -> dict:
 
     poured = set()
     for z in board.Zones():
-        if not z.GetIsRuleArea() and z.GetNetCode() > 0:
+        if is_pour(z) and z.GetNetCode() > 0:
             poured.update(lid for lid in stack if z.IsOnLayer(lid))
     layers = {}
     for i, lid in enumerate(stack):

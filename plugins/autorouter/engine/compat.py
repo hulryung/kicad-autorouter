@@ -1,6 +1,16 @@
 """Small adapters for differences in the KiCad 9/10 SWIG API."""
 
 
+def is_pour(zone) -> bool:
+    """A copper area a designer drew as a pour. A teardrop is a zone too, of
+    its track's net, but only a fillet where the track meets a pad: taking it
+    for a pour made a plane net of every net with teardrops, left unrouted."""
+    if zone.GetIsRuleArea():
+        return False
+    teardrop = getattr(zone, "IsTeardropArea", None)
+    return not (teardrop is not None and teardrop())
+
+
 def board_outline(board, polygon, infer=True):
     try:
         # KiCad 10 added infer-outline before the error-handler argument.

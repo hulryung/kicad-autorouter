@@ -7,7 +7,7 @@ finer grid (half the pitch), at the neck width, with cheaper vias, in a run
 scoped to just those nets. That is what a designer does by hand for the last
 few stubborn connections, and what the AI assistant found by itself.
 """
-from ..compat import zone_filler, connected_items
+from ..compat import is_pour, zone_filler, connected_items
 
 import copy
 import math
@@ -118,6 +118,9 @@ def fine_options(options: NativeOptions, failed_nets: List[str], board) -> Nativ
     narrow = [w for w in sizes["track_widths"] if w >= sizes["min_track_width"]]
     if narrow:
         fine.track_mode, fine.track_width = "fixed", min(narrow)
+    fine._keep_job_bounds = False
+    fine._fanout_margin = False
+    fine._job_uuids = ()
     return fine
 
 
@@ -291,9 +294,12 @@ def _note_untried(out, problem, result, status) -> None:
     if not n:
         return
     out.stats["not_tried"] = n
+    out.stats["tried"] = max(0, len(problem.connections) - n)
     if status and result.timed_out:
+        init_s = problem.stats.get("router_init_seconds", 0.0)
+        extra = f", claiming movable paths took {init_s:.0f} s" if init_s >= 0.5 else ""
         status(f"Time ran out before {n} of {len(problem.connections)} connection(s) were tried "
-               f"(reading the board took {problem.stats.get('extract_seconds', 0.0):.0f} s): "
+               f"(reading the board took {problem.stats.get('extract_seconds', 0.0):.0f} s{extra}): "
                "a longer limit, a coarser grid or a smaller scope leaves more of it for the search.")
 
 
@@ -312,6 +318,9 @@ def _run_job(board, options: NativeOptions, status, progress, on_path, on_remove
     on_board runs a function on the thread that owns the board and returns
     its result (the dialog's UI thread; called directly when None)."""
     extract = extract_fn or (lambda b, o, st: native_extract.extract(b, o, status=st))
+    options = copy.copy(options)
+    options._fanout_margin = bool(options.fanout_vias)
+    options._keep_job_bounds = True
     out = JobResult()
     added: list = []                       # board items this job created (apply_paths)
     paired_items: list = []                # ...of which the coupled pairs' lines
@@ -338,6 +347,9 @@ def _run_job(board, options: NativeOptions, status, progress, on_path, on_remove
         return max(0.0, limit - (native_astar.clock() - job_started)) if limit else 0.0
 
     def one_pass(opts: NativeOptions):
+        if getattr(opts, "_keep_job_bounds", False):
+            opts = copy.copy(opts)
+            opts._job_uuids = set(job_items())
         if opts.time_limit_s and opts.time_limit_s > 0 and not opts.pass_deadline:
             opts = copy.copy(opts)
             opts.pass_deadline = native_astar.clock() + opts.time_limit_s     # the board read counts
@@ -365,8 +377,11 @@ def _run_job(board, options: NativeOptions, status, progress, on_path, on_remove
             if on_remove:
                 on_remove(pid)
 
-        result = native_router.run(problem, progress=_progress_lines(progress, status), on_path=on_path,
-                                   on_remove=remove, cancelled=cancelled)
+        if problem.existing and status:
+            status(f"Claiming {len(problem.existing)} movable path(s)...")
+        router_inst = native_router.Router(problem)
+        result = router_inst.run(progress=_progress_lines(progress, status), on_path=on_path,
+                                 on_remove=remove, cancelled=cancelled)
         if apply_paths:
             paired = getattr(result, "paired_pids", set())
             for rp in result.paths:
@@ -572,6 +587,9 @@ def _run_job(board, options: NativeOptions, status, progress, on_path, on_remove
             again.scope_locks_pairs = options.scope_locks_pairs and options.scope != SCOPE_BOARD
             again.fanout_vias = False
             again.stitch_vias = False
+            again._keep_job_bounds = False
+            again._fanout_margin = False
+            again._job_uuids = ()
             again.time_limit_s = max(1.0, min(60.0, remaining())) if limit else 60.0
             try:
                 problem5, result5 = one_pass(again)
@@ -737,7 +755,7 @@ def plane_pad_snapshot(board, skip_patterns=()) -> dict:
     fills join the pads now. Taken before a job lays any copper: nothing is
     refilled (a job must not change what it starts from), so a stale fill is
     what it is compared with."""
-    codes = {z.GetNetCode() for z in board.Zones() if not z.GetIsRuleArea() and z.GetNetCode() > 0}
+    codes = {z.GetNetCode() for z in board.Zones() if is_pour(z) and z.GetNetCode() > 0}
     if not codes:
         return {}
     board.BuildConnectivity()
@@ -848,6 +866,9 @@ def _rejoin_cut_off(board, out: JobResult, options: NativeOptions, one_pass, on_
     again.pours_only = again.repair_islands_only = False
     again.shove = False
     again.movable_uuids = []
+    again._keep_job_bounds = False
+    again._fanout_margin = False
+    again._job_uuids = ()
     again.time_limit_s = max(1.0, min(60.0, left)) if left else 60.0
     try:
         problem, result = one_pass(again)
